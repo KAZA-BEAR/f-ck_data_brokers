@@ -15,7 +15,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
-from . import errors, mailapi
+from . import errors, mailapi, mailsort
 from .shapes import MailItem, MailSettings
 
 
@@ -64,7 +64,7 @@ def authorization(client_id: str, remember: bool | None) -> dict[str, str]:
     with LoopbackServer(('127.0.0.1', 0), Callback) as server:
         redirect = 'http://127.0.0.1:' + str(server.server_port) + '/'
         args = {'client_id': client_id, 'redirect_uri': redirect, 'response_type': 'code', 'state': state,
-                'scope': 'https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/gmail.readonly',
+                'scope': 'https://www.googleapis.com/auth/gmail.send https://www.googleapis.com/auth/' + ('gmail.modify' if mailsort.write_needed() else 'gmail.readonly'),
                 'code_challenge': challenge, 'code_challenge_method': 'S256'}
         if remember:
             args.update(access_type='offline', prompt='consent')
@@ -97,6 +97,7 @@ class Gmail:
     def __init__(self, token: str) -> None:
         self.headers = {'Authorization': 'Bearer ' + token}
         self.address: str | None = mailapi.request(self.host, self.base + '/profile', self.headers).get('emailAddress')
+        self.labels: dict[str, str] | None = None
 
     def send(self, message: EmailMessage) -> None:
         raw = encoded(message.as_bytes(policy=email.policy.SMTP))
@@ -132,7 +133,7 @@ class Gmail:
                     fields = {entry['name'].lower(): entry['value'] for entry in head['payload']['headers']}
                     thread = ' '.join(entry['value'] for entry in head['payload']['headers'] if entry['name'].lower() in ('in-reply-to', 'references'))
                     yield (fields.get('from'), fields.get('subject'), fields.get('message-id'), int(head['internalDate']) / 1000, thread,
-                           lambda path=path: self.download(path))
+                           lambda path=path: self.download(path), item['id'])
                 token = page.get('nextPageToken')
                 if not token:
                     break
@@ -140,3 +141,59 @@ class Gmail:
                     raise errors.Oops('Gmail repeated a page of mail.')
                 visited.add(token)
                 query['pageToken'] = token
+        if mailsort.config()['enabled']:
+            for label in self.sort_labels():
+                query = {'labelIds': label, 'q': 'after:' + str(max(0, int(since))), 'maxResults': 100}
+                visited = set()
+                while True:
+                    page = mailapi.request(self.host, self.base + '/messages?' + urlencode(query), self.headers)
+                    for item in page.get('messages', []):
+                        path = self.base + '/messages/' + mailapi.message_id(item['id'])
+                        head = mailapi.request(self.host, path + '?' + metadata, self.headers)
+                        fields = {entry['name'].lower(): entry['value'] for entry in head['payload']['headers']}
+                        thread = ' '.join(entry['value'] for entry in head['payload']['headers'] if entry['name'].lower() in ('in-reply-to', 'references'))
+                        yield (fields.get('from'), fields.get('subject'), fields.get('message-id'), int(head['internalDate']) / 1000, thread,
+                               lambda path=path: self.download(path), item['id'])
+                    token = page.get('nextPageToken')
+                    if not token:
+                        break
+                    if token in visited:
+                        raise errors.Oops('Gmail repeated a page of mail.')
+                    visited.add(token)
+                    query['pageToken'] = token
+
+    def listed_labels(self) -> dict[str, str]:
+        if self.labels is not None:
+            return self.labels
+        page = mailapi.request(self.host, self.base + '/labels', self.headers)
+        found: dict[str, str] = {}
+        for item in page.get('labels', []) if isinstance(page.get('labels'), list) else ():
+            if isinstance(item, dict) and isinstance(item.get('id'), str) and isinstance(item.get('name'), str):
+                found[item['name']] = item['id']
+        self.labels = found
+        return found
+
+    def sort_labels(self) -> list[str]:
+        parent = mailsort.config()['parent']
+        prefix = parent + '/'
+        return [ident for name, ident in self.listed_labels().items() if name == parent or name.startswith(prefix)]
+
+    def ensure_label(self, name: str) -> str:
+        labels = self.listed_labels()
+        if name in labels:
+            return labels[name]
+        created = mailapi.request(self.host, self.base + '/labels', {**self.headers, 'Content-Type': 'application/json'},
+                                  json.dumps({'name': name, 'labelListVisibility': 'labelShow', 'messageListVisibility': 'show'}).encode())
+        ident = created.get('id')
+        if not isinstance(ident, str) or not ident:
+            raise errors.Oops('Gmail did not create the folder for filing mail.')
+        self.listed_labels()[name] = ident
+        return ident
+
+    def file(self, message_id: str, parent: str, leaf: str) -> None:
+        """Put one message under the parent label and take it out of the inbox and spam."""
+        self.ensure_label(parent)
+        label = self.ensure_label(parent + '/' + leaf)
+        mailapi.request(self.host, self.base + '/messages/' + mailapi.message_id(message_id) + '/modify',
+                        {**self.headers, 'Content-Type': 'application/json'},
+                        json.dumps({'addLabelIds': [label], 'removeLabelIds': ['INBOX', 'SPAM']}).encode())

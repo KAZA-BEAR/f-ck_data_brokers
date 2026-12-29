@@ -44,6 +44,13 @@ def load(profile: Profile | None = None) -> MailSettings:
             for key in (('client_id', 'tenant') if transport == 'graph' else ('client_id',)):
                 if not isinstance(saved.get(key), str) or not saved[key]:
                     raise ValueError()
+        sort = saved.get('sort')
+        if sort is not None:
+            if not isinstance(sort, dict) or not isinstance(sort.get('enabled', False), bool):
+                raise ValueError()
+            parent = sort.get('parent', 'Data brokers')
+            if not isinstance(parent, str) or not parent.strip() or len(parent) > 80 or any(letter in parent for letter in '\r\n\0/\\'):
+                raise ValueError()
     except (ValueError, RecursionError):
         raise errors.Oops('The saved mail settings are unreadable. Check mail.json before continuing.') from None
     if profile and saved['email'].lower() != profile['email'].lower():
@@ -61,6 +68,8 @@ def save(settings: MailSettings, credential: str | None = None) -> None:
         return
     if credential:
         settings = dict(settings, remember=True)
+    if old.get('sort') and 'sort' not in settings:
+        settings = dict(settings, sort=old['sort'])  # turning mail on or off never forgets how mail is filed
     with storage.private_output(path) as out:
         out.write(json.dumps(settings, indent=2).encode())
         if credential:

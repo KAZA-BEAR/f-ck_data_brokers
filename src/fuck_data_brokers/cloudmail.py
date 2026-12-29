@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import datetime
 import email.policy
+import json
 import os
 import re
 import time
@@ -12,7 +13,7 @@ from urllib.parse import quote, urlencode, urlsplit
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
-from . import errors, gmail, mailapi, mailsettings, prompts, vault
+from . import errors, gmail, mailapi, mailsettings, mailsort, prompts, vault
 from .shapes import MailItem, MailSettings, Profile
 
 
@@ -32,7 +33,7 @@ def microsoft(settings: MailSettings, refresh: str | None = None) -> dict[str, A
     fields = {'client_id': settings['client_id']}
     if refresh:
         return form(host, path + 'token', dict(fields, grant_type='refresh_token', refresh_token=refresh))
-    scope = 'User.Read Mail.Send Mail.Read' + (' offline_access' if settings.get('remember') else '')
+    scope = 'User.Read Mail.Send ' + ('Mail.ReadWrite' if mailsort.write_needed() else 'Mail.Read') + (' offline_access' if settings.get('remember') else '')
     grant = form(host, path + 'devicecode', dict(fields, scope=scope))
     try:
         code, device = grant['user_code'], grant['device_code']
@@ -67,6 +68,7 @@ class Graph:
         self.headers = {'Authorization': 'Bearer ' + token}
         me = mailapi.request(self.host, '/v1.0/me?$select=mail,userPrincipalName', self.headers)
         self.address: str | None = me.get('mail') or me.get('userPrincipalName')
+        self.folders_by_name: dict[str, str] = {}
 
     def send(self, message: EmailMessage) -> None:
         data = base64.b64encode(message.as_bytes(policy=email.policy.SMTP))
@@ -105,7 +107,7 @@ class Graph:
                     arrived = date.timestamp()
                     url = '/v1.0/me/messages/' + mailapi.message_id(item['id']) + '/$value'
                     yield (sender, item.get('subject'), item.get('internetMessageId'), arrived, '',
-                           lambda url=url: mailapi.request(self.host, url, self.headers, raw=True, limit=16 * 1024 * 1024))
+                           lambda url=url: mailapi.request(self.host, url, self.headers, raw=True, limit=16 * 1024 * 1024), item['id'])
                 link = page.get('@odata.nextLink')
                 if not link:
                     break
@@ -113,6 +115,86 @@ class Graph:
                 if next_page.scheme != 'https' or next_page.netloc != self.host or next_page.path.lower() != folder.lower():
                     raise errors.Oops('Unexpected Microsoft Graph page link. Stopped reading mail.')
                 path = next_page.path + '?' + next_page.query
+        if mailsort.config()['enabled']:
+            for folder in self.sort_folders():
+                path = folder + '?' + query
+                visited = set()
+                while path:
+                    if path in visited:
+                        raise errors.Oops('Microsoft Graph repeated a page of mail.')
+                    visited.add(path)
+                    page = mailapi.request(self.host, path, self.headers)
+                    if not isinstance(page.get('value'), list):
+                        raise errors.Oops('Microsoft Graph returned no message list.')
+                    for item in page['value']:
+                        sender = ((item.get('from') or {}).get('emailAddress') or {}).get('address', '')
+                        stamp = re.sub(r'\.\d+(?=Z|[+-])', '', item['receivedDateTime'])
+                        date = datetime.datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+                        if date.tzinfo is None:
+                            raise ValueError()
+                        arrived = date.timestamp()
+                        url = '/v1.0/me/messages/' + mailapi.message_id(item['id']) + '/$value'
+                        yield (sender, item.get('subject'), item.get('internetMessageId'), arrived, '',
+                               lambda url=url: mailapi.request(self.host, url, self.headers, raw=True, limit=16 * 1024 * 1024), item['id'])
+                    link = page.get('@odata.nextLink')
+                    if not link:
+                        break
+                    next_page = urlsplit(link)
+                    if next_page.scheme != 'https' or next_page.netloc != self.host or next_page.path.lower() != folder.lower():
+                        raise errors.Oops('Unexpected Microsoft Graph page link. Stopped reading mail.')
+                    path = next_page.path + '?' + next_page.query
+
+    def json_headers(self) -> dict[str, str]:
+        return {**self.headers, 'Content-Type': 'application/json'}
+
+    def find_folder(self, name: str, parent: str | None = None) -> str:
+        key = (parent or '') + '/' + name
+        if key in self.folders_by_name:
+            return self.folders_by_name[key]
+        if parent:
+            path = '/v1.0/me/mailFolders/' + mailapi.message_id(parent) + '/childFolders?' + urlencode({'$filter': "displayName eq '" + name.replace("'", "''") + "'"})
+        else:
+            path = '/v1.0/me/mailFolders?' + urlencode({'$filter': "displayName eq '" + name.replace("'", "''") + "'"})
+        page = mailapi.request(self.host, path, self.headers)
+        for item in page.get('value', []) if isinstance(page.get('value'), list) else ():
+            if isinstance(item, dict) and item.get('displayName') == name and isinstance(item.get('id'), str):
+                self.folders_by_name[key] = item['id']
+                return item['id']
+        return ''
+
+    def ensure_folder(self, name: str, parent: str | None = None) -> str:
+        found = self.find_folder(name, parent)
+        if found:
+            return found
+        body = json.dumps({'displayName': name}).encode()
+        if parent:
+            created = mailapi.request(self.host, '/v1.0/me/mailFolders/' + mailapi.message_id(parent) + '/childFolders',
+                                      self.json_headers(), body, expect=(200, 201))
+        else:
+            created = mailapi.request(self.host, '/v1.0/me/mailFolders', self.json_headers(), body, expect=(200, 201))
+        ident = created.get('id')
+        if not isinstance(ident, str) or not ident:
+            raise errors.Oops('Microsoft Graph did not create the folder for filing mail.')
+        self.folders_by_name[(parent or '') + '/' + name] = ident
+        return ident
+
+    def sort_folders(self) -> list[str]:
+        parent = self.find_folder(mailsort.config()['parent'])
+        if not parent:
+            return []
+        path = '/v1.0/me/mailFolders/' + mailapi.message_id(parent) + '/childFolders'
+        page = mailapi.request(self.host, path, self.headers)
+        found = []
+        for item in page.get('value', []) if isinstance(page.get('value'), list) else ():
+            if isinstance(item, dict) and isinstance(item.get('id'), str):
+                found.append('/v1.0/me/mailFolders/' + mailapi.message_id(item['id']) + '/messages')
+        return found
+
+    def file(self, message_id: str, parent: str, leaf: str) -> None:
+        root = self.ensure_folder(parent)
+        dest = self.ensure_folder(leaf, root)
+        mailapi.request(self.host, '/v1.0/me/messages/' + mailapi.message_id(message_id) + '/move',
+                        self.json_headers(), json.dumps({'destinationId': dest}).encode(), expect=(200, 201))
 
 
 PROVIDERS = {'graph': (microsoft, Graph), 'gmail': (gmail.google, gmail.Gmail)}

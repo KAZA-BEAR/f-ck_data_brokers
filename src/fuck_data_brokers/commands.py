@@ -14,7 +14,7 @@ from pathlib import Path
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, cast
 
-from . import VERSION, addresses, batch, cloudmail, coverage, errors, formcheck, inbound, kinds, laws, mailsettings, outbound, pages, person, prompts, records, regions, registry, replies, roster, storage, telecom, templates, tracker
+from . import VERSION, addresses, batch, cloudmail, coverage, errors, formcheck, inbound, kinds, laws, mailsettings, mailsort, outbound, pages, person, prompts, records, regions, registry, replies, roster, storage, telecom, templates, tracker
 from .shapes import Profile, State
 
 
@@ -603,19 +603,49 @@ def do_chase(state: State) -> None:
 
 
 def do_inbox(state: State) -> None:
-    missing = []
+    missing: list[str] = []
+    report: dict[str, Any] = {}
     if mailsettings.load(person.need_profile(state)).get('transport') in cloudmail.PROVIDERS:
-        found = inbound.inbox(state, missing=missing, interactive=True)
+        found = inbound.inbox(state, missing=missing, interactive=True, report=report)
     else:
         inbound.imap_host(state['profile'])
-        found = inbound.inbox(state, mail_password(state['profile'], 'IMAP'), missing=missing)
+        found = inbound.inbox(state, mail_password(state['profile'], 'IMAP'), missing=missing, report=report)
     print('\n\n'.join(item['broker'] + ': ' + item['meaning'] for item in found) or 'No new replies.')
     if state.get('to_read'):
         print('\nSet aside by an earlier run, for you to read in your mailbox:\n' + '\n'.join(state.pop('to_read')))
     if missing:
         print('\n' + inbound.MISSING_FOLDERS + ', '.join(missing))
+    if report.get('filed'):
+        print('\nFiled ' + str(report['filed']) + ' messages into "' + str(report.get('parent') or mailsort.DEFAULT_PARENT) + '/" by status.')
+    for note in report.get('sort_notes') or ():
+        print(note)
     if any(item['answer'] and item['answer'].get('to', True) for item in found):
         print('\nReview your answers here, then run "send".\n  ' + pages.write_send_page(state))
+
+
+def do_sort(state: State, switch: str | None = '', folder: str = '') -> None:
+    """Turn filing of broker mail on or off, and say where things stand."""
+    profile = person.need_profile(state)
+    if switch is None:
+        now = mailsort.config()
+        print('\nBroker mail is filed by request status only if you turn this on. Right now it is ' + ('on, into "' + now['parent'] + '/".' if now['enabled'] else 'off.'))
+        switch = {'y': 'on', 'n': 'off'}.get(prompts.ask('File broker mail into folders? (y/n, Enter to leave it as it is)').lower()[:1], '')
+        if switch == 'on' and not folder:
+            named = prompts.ask('Parent folder', now['parent'])
+            folder = named
+    parent = folder.strip() or None
+    if switch in ('on', 'off') or parent:
+        now = mailsort.save(profile, True if switch == 'on' else False if switch == 'off' else None, parent)
+    else:
+        now = mailsort.config()
+    print('\nSorting broker mail is ' + ('on. The next "inbox" files recognized messages into "' + now['parent'] + '/" by status, including mail already read.' if now['enabled']
+          else 'off. "inbox" only looks, and changes nothing in your mailbox.')
+          + ('' if switch else ' Run "sort on" or "sort off" to change it.'))
+    if now['enabled']:
+        note = mailsort.oauth_note(str(mailsettings.load(profile).get('transport') or ''))
+        if note:
+            print(note)
+        print('IMAP needs no new password. Folders are named with the request state, such as "' + now['parent'] + '/done".')
 
 
 def do_telecom(state: State, text: str = '', phone: str | None = None, drop: bool = False) -> None:
@@ -997,3 +1027,5 @@ def do_auto(state: State, limit: int, send: bool, read: bool) -> None:
     print('\n'.join(done['notes']), end='\n' if done['notes'] else '')
     if done.get('replies'):
         print('\n' + '\n\n'.join(item['broker'] + ': ' + item['meaning'] for item in done['replies']))
+    if done.get('filed'):
+        print('\nFiled ' + str(done['filed']) + ' messages into "' + str(done.get('sort_parent') or 'Data brokers') + '/" by status.')

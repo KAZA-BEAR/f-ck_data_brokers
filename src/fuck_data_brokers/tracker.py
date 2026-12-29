@@ -7,7 +7,7 @@ import smtplib
 from collections.abc import Callable, Iterable
 from typing import Any
 
-from . import addresses, clock, cloudmail, company_groups, errors, formcheck, inbound, kinds, laws, mailsettings, outbound, pages, person, records, regions, replies, roster, simplelogin, storage, telecom, templates
+from . import addresses, clock, cloudmail, company_groups, errors, formcheck, inbound, kinds, laws, mailsettings, mailsort, outbound, pages, person, records, regions, replies, roster, simplelogin, storage, telecom, templates
 from .shapes import Broker, Profile, Request, State
 
 
@@ -477,11 +477,16 @@ def routine(state: State, limit: int = 20, send: bool = False, read: bool = Fals
     if read:
         try:
             missing = []
-            done['replies'] = inbound.inbox(state, missing=missing)
+            report: dict[str, Any] = {}
+            done['replies'] = inbound.inbox(state, missing=missing, report=report)
             inbound.set_aside(state, done['replies'])
             done['notes'].append(str(len(done['replies'])) + ' new replies read from your mailbox.')
             if missing:
                 done['notes'].append(inbound.MISSING_FOLDERS + ', '.join(missing))
+            if report.get('filed'):
+                done['filed'] = report['filed']
+                done['sort_parent'] = report.get('parent')
+            done['notes'].extend(report.get('sort_notes') or [])
         except Exception as problem:  # whatever went wrong there, the rest of the run still happens
             done['notes'].append('Your mailbox was not read: ' + (str(problem) or type(problem).__name__)[:200])
     chased = chase(state)
@@ -544,6 +549,7 @@ def status(state: State) -> dict[str, Any]:
             'work_contact_sellers': 'written to' if state.get('business') else 'not written to (run "business on" to change it)',
             'who_gets_letters': 'only brokers on a government registry (run "registered off" to change it)' if state.get('registered') else 'every broker on the list (run "registered on" for only those on a government registry)',
             'app_platforms': 'excluded; no app-* emails or forms (run "apps on" to change it)' if roster.apps_avoided(state) else 'only when named with --match (run "apps off" to exclude all app-*)',
+            'auto_sort': mailsort.status_line(),
             **({'read_yourself': state['to_read']} if state.get('to_read') else {}),
             **({'shared_addresses': shared_lines} if shared_lines else {}),
             **({'reported_company_groups': groups} if groups else {}),

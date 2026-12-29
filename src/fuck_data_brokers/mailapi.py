@@ -31,10 +31,12 @@ def message_list(read: Callable[[Client, float], Iterator[MailItem]]) -> Callabl
     """Turn incomplete provider metadata into a brief error without exposing mail or sign-in data."""
     def checked(client: Client, since: float) -> Iterator[MailItem]:
         try:
-            for sender, subject, ident, arrived, thread, download in read(client, since):
+            for sender, subject, ident, arrived, thread, download, provider_id in read(client, since):
                 if not all(value is None or isinstance(value, str) for value in (sender, subject, ident, thread)):
                     raise ValueError()
-                yield sender, subject, ident, arrived, thread, download
+                if not isinstance(provider_id, str) or not provider_id or provider_id in ('.', '..'):
+                    raise ValueError()
+                yield sender, subject, ident, arrived, thread, download, provider_id
         except (ValueError, KeyError, TypeError, OverflowError, AttributeError):
             raise errors.Oops('Unexpected message details from ' + client.host + '. Stopped reading mail.') from None
     return checked
