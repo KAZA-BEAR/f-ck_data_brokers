@@ -182,12 +182,25 @@ class Graph:
         parent = self.find_folder(mailsort.config()['parent'])
         if not parent:
             return []
+        wanted = set(mailsort.status_keys())
         path = '/v1.0/me/mailFolders/' + mailapi.message_id(parent) + '/childFolders'
-        page = mailapi.request(self.host, path, self.headers)
-        found = []
-        for item in page.get('value', []) if isinstance(page.get('value'), list) else ():
-            if isinstance(item, dict) and isinstance(item.get('id'), str):
-                found.append('/v1.0/me/mailFolders/' + mailapi.message_id(item['id']) + '/messages')
+        base = path
+        found, visited = [], set()
+        while path:
+            if path in visited:
+                raise errors.Oops('Microsoft Graph repeated a page of folders.')
+            visited.add(path)
+            page = mailapi.request(self.host, path, self.headers)
+            for item in page.get('value', []) if isinstance(page.get('value'), list) else ():
+                if isinstance(item, dict) and item.get('displayName') in wanted and isinstance(item.get('id'), str):
+                    found.append('/v1.0/me/mailFolders/' + mailapi.message_id(item['id']) + '/messages')
+            link = page.get('@odata.nextLink')
+            if not link:
+                break
+            next_page = urlsplit(str(link))
+            if next_page.scheme != 'https' or next_page.netloc != self.host or next_page.path.lower() != base.lower():
+                raise errors.Oops('Unexpected Microsoft Graph page link. Stopped reading mail.')
+            path = next_page.path + ('?' + next_page.query if next_page.query else '')
         return found
 
     def file(self, message_id: str, parent: str, leaf: str) -> bool:

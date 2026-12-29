@@ -11,10 +11,12 @@ from .shapes import MailSettings, Profile, State
 
 
 DEFAULT_PARENT = 'Data brokers'
-READ_YOURSELF = 'read_yourself'
-# Mail the reader recognizes but does not act on: it still belongs with the request, in a folder of its own.
-MUST_READ = ('unconfirmed', 'stranger', 'unreadable', 'unclear', 'delayed')
 LEAF = re.compile(r'^[a-z][a-z0-9_]{0,39}$')
+# Listed for the person, or still waiting on them. Sorting never moves these out of the inbox or spam.
+STAY = ('unconfirmed', 'stranger', 'unreadable', 'unclear', 'delayed',
+        'click_link', 'use_form', 'wants_id', 'wants_details', 'moved')
+# Request states that still need the person, even if an earlier accepted reply could otherwise be filed.
+STAY_STATES = ('draft', 'form', 'id_wall', 'form_blocked', 'form_followup', 'answer_waiting')
 
 
 def parent_name(value: object) -> str:
@@ -66,29 +68,32 @@ def save(profile: Profile, enabled: bool | None = None, parent: str | None = Non
     return config(saved)
 
 
+def may_file(item: dict[str, Any]) -> bool:
+    """Whether this message was accepted as an answer and does not still need the person."""
+    return bool(item.get('ref')) and item.get('kind') not in STAY
+
+
 def status_folder(state: State, item: dict[str, Any]) -> str:
-    """The subfolder for one recognized message: a request-state key, or read_yourself."""
-    kind = item.get('kind')
-    if kind in MUST_READ:
-        return READ_YOURSELF
+    """The subfolder for one accepted answer, or empty when the message should stay where it is."""
+    if not may_file(item):
+        return ''
     ref = item.get('ref')
     request = state.get('requests', {}).get(ref) if ref else None
     key = str((request or {}).get('state') or '')
-    if key in tracker.STATE_WORDS and key not in ('draft',):
+    if key in tracker.STATE_WORDS and key not in STAY_STATES:
         return key
-    return READ_YOURSELF
+    return ''
 
 
 def folder_path(parent: str, leaf: str, delimiter: str = '/') -> str:
     if not LEAF.fullmatch(leaf):
-        leaf = READ_YOURSELF
+        return ''
     return parent_name(parent) + delimiter + leaf
 
 
 def status_keys() -> tuple[str, ...]:
-    """Every subfolder sorting may create, including the one for mail the person must read."""
-    keys = [key for key in tracker.STATE_WORDS if key != 'draft']
-    return tuple(keys) + (READ_YOURSELF,)
+    """Every subfolder sorting may create or touch."""
+    return tuple(key for key in tracker.STATE_WORDS if key not in STAY_STATES)
 
 
 def status_line(settings: MailSettings | None = None) -> str:

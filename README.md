@@ -73,7 +73,7 @@ That is all. No account, no subscription, no AI required.
 
 Download the ZIP (the green **Code** button, then **Download ZIP**), unzip it, open a terminal in that folder, and run:
 
-```bash
+```
 python fuck_data_brokers.py
 ```
 
@@ -96,7 +96,7 @@ Every menu item is also a command, if you prefer: `python fuck_data_brokers.py -
 
 **Or install it** with pip, lists included:
 
-```bash
+```
 pip install fuck-data-brokers
 ```
 
@@ -150,7 +150,7 @@ Draft files still address the broker directly. Use the CLI to send through Simpl
 
 One command does everything that needs no decision from you:
 
-```bash
+```
 python fuck_data_brokers.py auto
 ```
 
@@ -160,13 +160,13 @@ The first time you write or send letters yourself, the tool says plainly that so
 
 Run it once a week and the whole list is covered in a few months without you thinking about it. On Linux or macOS, add a line to your crontab. On Windows, create a weekly task in Task Scheduler that runs the same command.
 
-```bash
+```
 0 9 * * 1  python3 /path/to/fuck_data_brokers.py auto
 ```
 
 To send from the schedule, put the password and the command in a small script and run that from cron:
 
-```bash
+```
 #!/bin/sh
 export FDB_SMTP_PASS='your app password'
 python3 /path/to/fuck_data_brokers.py auto --send
@@ -176,7 +176,7 @@ Run `send` by hand once first and answer the question it asks. Until then a sche
 
 It can read the replies too. `python fuck_data_brokers.py inbox`, or `auto --inbox`, signs in to your mailbox with the same app password, only looks, and acts only on mail from the broker's own domain that names your request. No app password? Paste each reply into `reply`. It reads your spam folder too, because brokers' replies land there. If a mail rule files their replies into a folder, set `FDB_IMAP_FOLDERS` to the folders to read, for example `INBOX,Brokers,Junk` (IMAP only). If the connection drops partway, mail it already read that needs your own look is kept: `status` lists it and the next `inbox` shows it.
 
-To keep a dedicated mailbox tidy run `python fuck_data_brokers.py sort on`. The next `inbox` files recognized broker mail into `Data brokers/done`, `Data brokers/sent`, `Data brokers/refused` and the other request states, plus `Data brokers/read_yourself` for mail you still need to look at. `sort --folder NAME` picks another parent folder. Sorting is off until you turn it on, and turning it on files mail already in the mailbox. `sort off` stops filing and leaves the folders where they are. IMAP needs no new password. Gmail and Microsoft Graph need a write permission, so run `setup --mail` again after `sort on`.
+To keep a dedicated mailbox tidy run `python fuck_data_brokers.py sort on`. The next `inbox` files accepted broker answers into `Data brokers/done`, `Data brokers/sent`, `Data brokers/refused` and the other request states. Mail you still need to look at or act on, such as a verification link, stays in the inbox. `sort --folder NAME` picks another parent folder. Sorting is off until you turn it on, and turning it on files mail already in the mailbox. `sort off` stops filing and leaves the folders where they are. IMAP needs no new password. Gmail and Microsoft Graph need a write permission, so run `setup --mail` again after `sort on`.
 
 A broker that reports a successful opt-out may still hold your information. The request list shows **opted out, deletion unconfirmed** separately. That finishes an opt-out form like [OpenPeopleSearch’s](https://openpeoplesearch.com/Consumer). An email request for deletion still gets a reminder if the broker never confirms deletion.
 
@@ -198,13 +198,13 @@ If your network requires an HTTPS proxy for a site, the tool skips that form che
 
 Use the reference from `list`. If the form fails or a verification link has expired, ask for a working link or another way to finish by email.
 
-```bash
+```
 python fuck_data_brokers.py formproblem req-1a2b3c4d broken
 ```
 
 Leave optional fields blank. If a form requires your street address, phone number or other personal details you want to keep private, decline them.
 
-```bash
+```
 python fuck_data_brokers.py formproblem req-1a2b3c4d details
 ```
 
@@ -218,7 +218,7 @@ If a form demands a photo of your ID, close the tab. They sell personal data. Th
 
 Then tell the tool, so the request does not die there:
 
-```bash
+```
 python fuck_data_brokers.py noid req-1a2b3c4d
 ```
 
@@ -278,7 +278,7 @@ Use the [main branch ZIP](https://github.com/gary23w/f-ck_data_brokers/archive/r
 
 Choose **A** on the first menu page or run the following command. It works with every setup location. **Anywhere else** needs a country or territory with documented coverage.
 
-```bash
+```
 python fuck_data_brokers.py optout-all
 ```
 
@@ -288,9 +288,9 @@ python fuck_data_brokers.py optout-all
 
 [Check the coverage table](docs/batch-coverage.md), [review the latest 24 brokers](docs/market-review.md) or [look up a broker and its sources](docs/batch-sources.csv). A California, Oregon or Texas registration qualifies a company for that state. A separate source is needed elsewhere. The batch leaves out unverified markets, user-added addresses, account platforms and phone carriers. A broker may still need you to identify a listing or verify an address on its own site.
 
-- **S** sends the listed first emails through your mailbox and prepares the forms. **D** saves drafts and forms only. **Enter** cancels. Existing first drafts are reused. Pending replies and reminders stay in their own queue.
-- A new HKJunkCall or Whoscall request needs your own **+852** or **+886** number respectively. Press Enter to leave that request out. The number stays in that request and its draft.
-- Open the local forms page shown by the command. Complete verification and submit forms yourself. Record each submitted form with `sent REF`. Browser and phone controls have no reference.
+* **S** sends the listed first emails through your mailbox and prepares the forms. **D** saves drafts and forms only. **Enter** cancels. Existing first drafts are reused. Pending replies and reminders stay in their own queue.
+* A new HKJunkCall or Whoscall request needs your own **+852** or **+886** number respectively. Press Enter to leave that request out. The number stays in that request and its draft.
+* Open the local forms page shown by the command. Complete verification and submit forms yourself. Record each submitted form with `sent REF`. Browser and phone controls have no reference.
 
 You can run the command again after an interruption. It keeps sent history and skips outstanding requests. The batch leaves `business` settings alone and keeps its unsent first letters out of scheduled sends. Your mailbox provider may limit daily sending, especially for states with hundreds of registrations. Resume with `optout-all` to keep delivery limited to this group. The separate `letters`, `auto` and `send` commands still use their existing rules and may include other recipients.
 
@@ -309,7 +309,7 @@ These counts leave out sellers of work contacts. Use `optout-all --everyone` to 
 
 To choose just one provider, leave `business` off and use its full name.
 
-```bash
+```
 python fuck_data_brokers.py letters --match "Lusha Systems, Inc"
 python fuck_data_brokers.py forms --match AroundDeal
 ```
@@ -326,7 +326,7 @@ Run `python fuck_data_brokers.py find` for the exact command for each local prov
 
 To contact one company yourself, print a blank request. This works without setup. It leaves your saved details, mailbox and send queue alone.
 
-```bash
+```
 python fuck_data_brokers.py optout cn --kind removal
 python fuck_data_brokers.py optout hk
 python fuck_data_brokers.py optout mo --lang pt
@@ -480,7 +480,7 @@ A deletion request has to say who you are, or the broker cannot find you. Some o
 - **Every letter tells the broker** not to use those details for anything except the request.
 - **You choose who gets a letter.** Look before you write, write to some, leave others out:
 
-```bash
+```
 python fuck_data_brokers.py find "people"
 python fuck_data_brokers.py letters --match "people"
 python fuck_data_brokers.py skip "advertising"
@@ -488,7 +488,7 @@ python fuck_data_brokers.py skip "advertising"
 
 - **Pick by type.** Each company has a type, such as people-search, marketing or location, and a note of how it takes an opt-out: by email, on its form, or with the address of your listing. `types` shows them all with counts. A type only narrows the list; companies you must name or switch on still need that. One nobody could settle shows as `unsorted`.
 
-```bash
+```
 python fuck_data_brokers.py types
 python fuck_data_brokers.py find --type people-search
 python fuck_data_brokers.py find --optout listing
@@ -497,7 +497,7 @@ python fuck_data_brokers.py letters --type people-search
 
 - **Want to avoid all app and platform entries (`app-*`, such as X (Twitter), Discord, Spotify)?** Plain `letters`, `forms` and `auto` already leave them alone, and turning them off stops new letters and forms even with `--match` (requests already sent carry on):
 
-```bash
+```
 python fuck_data_brokers.py apps off
 python fuck_data_brokers.py apps on
 ```
@@ -576,13 +576,13 @@ The [reviewed list](src/fuck_data_brokers/data/more_brokers.json) includes Alpho
 
 You can also add any broker for yourself:
 
-```bash
+```
 python fuck_data_brokers.py add "Some Broker" privacy@somebroker.example
 ```
 
 **Has the list got a broker wrong?** A registry entry can point to an inbox that no longer takes requests, or to a privacy policy instead of the request form. Correct it for yourself. Reading the list again will not undo it:
 
-```bash
+```
 python fuck_data_brokers.py fix "Some Broker" --email privacy@somebroker.example --page https://somebroker.example/privacy-request
 ```
 
@@ -608,7 +608,7 @@ This repository looks after itself:
 
 To rebuild the [offline guide](docs/regional-opt-outs.md) for the wiki, run `python docs/regional-guide/build.py PATH`. Choose a folder outside your checkout. The builder uses the shipped regional routes and the same text as `optout`. Upload `regional-opt-outs.zip` to the wiki's `guides` folder after checking the output.
 
-```bash
+```
 python -m unittest
 ```
 

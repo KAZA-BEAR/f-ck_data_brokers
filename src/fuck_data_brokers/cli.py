@@ -79,7 +79,7 @@ EPILOGS = {'optout': 'Replace the brackets in your own copy. Contact only a veri
                      'https://www.arounddeal.com/remove-profile or https://www.lusha.com/privacy-center/request-removal/ . Review the verification requirements before sharing details.',
            'inbox': 'Over IMAP it reads INBOX and the folder your server marks as junk (spam). To read other folders instead, set FDB_IMAP_FOLDERS to their names, comma separated, '
                     'for example INBOX,Brokers. A name your mailbox does not have is reported. Microsoft Graph and Gmail sign-in read the Inbox and junk folders. When sort is on, inbox also files recognized broker mail.',
-           'sort': 'Off by default. On, inbox files recognized broker mail into PARENT/status, using the request state keys (done, sent, refused, read_yourself, and the rest). IMAP needs no new password. Gmail and Microsoft Graph need a write permission: run setup --mail again after turning sort on.'}
+           'sort': 'Off by default. On, inbox files accepted broker answers into PARENT/status, using the request state keys (done, sent, refused, and the rest). Mail you still need to act on stays in the inbox. IMAP needs no new password. Gmail and Microsoft Graph need a write permission: run setup --mail again after turning sort on.'}
 
 
 def main(argv: Sequence[str] | None = None) -> int | None:

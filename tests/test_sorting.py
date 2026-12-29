@@ -1,33 +1,63 @@
 """Filing broker mail into folders by request status."""
 
 import contextlib
+import imaplib
 import io
 import json
 import os
 from pathlib import Path
 from unittest import mock
 
-from fuck_data_brokers import cli, cloudmail, commands, gmail, inbound, mailapi, mailsettings, mailsort, storage, tracker
+from fuck_data_brokers import cli, clock, cloudmail, commands, gmail, inbound, mailapi, mailsettings, mailsort, storage, tracker
 
 from .support import FdbCase
-from .test_inbox import InboxTests, imap_heads
+from .test_inbox import InboxTests
 
 
 class SortTests(FdbCase):
-    def raw_mail(self, sender, subject, body, ident=None):
-        return InboxTests.raw_mail(self, sender, subject, body, ident)
+    def raw_mail(self, sender, subject, body, ident=None, headers=None):
+        return InboxTests.raw_mail(self, sender, subject, body, ident, headers=headers)
 
     def enable(self, parent='Data brokers'):
         mailsettings.save({'email': 'avery@example.com', 'transport': 'smtp',
                            'sort': {'enabled': True, 'parent': parent}})
 
-    def mailbox(self, folders, delimiter='/'):
+    def mailbox(self, folders, delimiter='/', uidplus=True, refuse_move=False, refuse_store=False, shift=False, validity=b'1', validity_on_write=None):
         """A writable stand-in: folders maps a wire name to {sequence: raw}."""
         boxes = {name: dict(messages) for name, messages in folders.items()}
         uids = {name: {number: str(100 + int(number)).encode() for number in messages} for name, messages in boxes.items()}
         calls = []
+        state = {'validity': validity, 'shifted': False}
+
+        def locate(uid):
+            uid = uid.encode() if isinstance(uid, str) else uid
+            for name, mapping in uids.items():
+                for number, value in mapping.items():
+                    if value == uid:
+                        return name, number
+            return None, None
+
+        def take(source, seq):
+            raw = boxes[source].pop(seq)
+            uid = uids[source].pop(seq)
+            return raw, uid
+
+        def place(dest, raw, uid):
+            boxes.setdefault(dest, {})
+            uids.setdefault(dest, {})
+            new = str(max([int(number) for number in boxes[dest]] or [0]) + 1).encode()
+            boxes[dest][new] = raw
+            uids[dest][new] = uid
+            return new
+
+        def renumber(name):
+            ordered = sorted(boxes[name], key=lambda number: int(number))
+            boxes[name] = {str(index).encode(): boxes[name][number] for index, number in enumerate(ordered, 1)}
+            uids[name] = {str(index).encode(): uids[name][number] for index, number in enumerate(ordered, 1)}
 
         class Mailbox:
+            capabilities = ('IMAP4REV1', 'UIDPLUS') if uidplus else ('IMAP4REV1',)
+
             def __init__(self, host, ssl_context=None):
                 self.open = None
                 self.here = None
@@ -41,6 +71,14 @@ class SortTests(FdbCase):
             def login(self, user, password):
                 calls.append(('login', user))
 
+            def capability(self):
+                return 'OK', [b' '.join(item.encode() for item in self.capabilities)]
+
+            def response(self, code):
+                if code == 'UIDVALIDITY':
+                    return 'OK', [state['validity']]
+                return 'OK', [None]
+
             def list(self):
                 lines = [('(\\HasNoChildren) "' + delimiter + '" ' + name).encode() for name in boxes]
                 return 'OK', lines
@@ -49,21 +87,32 @@ class SortTests(FdbCase):
                 calls.append(('select', folder, readonly))
                 if folder not in boxes:
                     return 'NO', [b'Mailbox does not exist']
+                if shift and not readonly and not state['shifted'] and folder == 'INBOX' and b'1' in boxes.get('INBOX', {}) and len(boxes['INBOX']) > 1:
+                    take('INBOX', b'1')
+                    renumber('INBOX')
+                    state['shifted'] = True
+                if validity_on_write is not None and not readonly:
+                    state['validity'] = validity_on_write
                 self.open, self.here = boxes[folder], folder
                 return 'OK', [b'1']
 
             def search(self, charset, *criteria):
-                return 'OK', [b' '.join(sorted(self.open or {}))]
+                return 'OK', [b' '.join(sorted(self.open or {}, key=lambda number: int(number)))]
 
             def fetch(self, number, what):
                 if isinstance(number, str):
                     number = number.encode()
                 calls.append(('fetch', what, self.here))
-                if what == '(UID)':
-                    uid = uids.get(self.here, {}).get(number, b'')
-                    return 'OK', [number + b' (UID ' + uid + b')']
-                if what.startswith('(INTERNALDATE'):
-                    return imap_heads(self.open, number)
+                if b'INTERNALDATE' in (what.encode() if isinstance(what, str) else what):
+                    items = [b'9 (FLAGS (\\Seen))']
+                    for seq in number.split(b','):
+                        raw = (self.open or {}).get(seq) or b''
+                        head = raw.split(b'\r\n\r\n', 1)[0] + b'\r\n\r\n'
+                        uid = uids.get(self.here, {}).get(seq, b'')
+                        stamp = imaplib.Time2Internaldate(clock.now()).encode()
+                        meta = seq + b' (UID ' + uid + b' INTERNALDATE ' + stamp + b' BODY[HEADER.FIELDS (FROM SUBJECT MESSAGE-ID)] {' + str(len(head)).encode() + b'}'
+                        items += [(meta, head), b')']
+                    return 'OK', items
                 raw = (self.open or {}).get(number)
                 return 'OK', [(b'x', raw), b')'] if raw else [number + b' (BODY[] NIL)']
 
@@ -76,26 +125,26 @@ class SortTests(FdbCase):
             def uid(self, command, uid, *args):
                 uid = uid.encode() if isinstance(uid, str) else uid
                 calls.append(('uid', command, uid) + args)
-                source = None
-                for name, mapping in uids.items():
-                    for number, value in mapping.items():
-                        if value == uid:
-                            source, seq = name, number
+                source, seq = locate(uid)
                 if source is None:
                     return 'NO', [b'']
-                if command == 'MOVE':
-                    dest = args[0]
-                    raw = boxes[source].pop(seq)
-                    boxes.setdefault(dest, {})
-                    new = str(len(boxes[dest]) + 1).encode()
-                    boxes[dest][new] = raw
-                    uids[source].pop(seq)
-                    uids.setdefault(dest, {})[new] = uid
+                if command == 'MOVE' and not refuse_move:
+                    raw, kept = take(source, seq)
+                    place(args[0], raw, kept)
+                    return 'OK', [b'']
+                if command == 'COPY':
+                    place(args[0], boxes[source][seq], b'copy-' + uid)
+                    return 'OK', [b'']
+                if command == 'STORE':
+                    return ('NO', [b'']) if refuse_store else ('OK', [b''])
+                if command == 'EXPUNGE':
+                    take(source, seq)
                     return 'OK', [b'']
                 return 'NO', [b'']
 
             def expunge(self):
-                return 'OK', [b'']
+                calls.append(('expunge',))
+                raise AssertionError('plain EXPUNGE must not run')
 
         return Mailbox, boxes, calls
 
@@ -125,7 +174,7 @@ class SortTests(FdbCase):
         self.assertFalse(any(call[0] in ('create', 'uid') for call in calls))
         self.assertEqual(list(boxes), ['INBOX'])
 
-    def test_recognized_mail_is_filed_by_status_and_strangers_go_to_read_yourself(self):
+    def test_accepted_answers_are_filed_and_other_mail_stays_put(self):
         request = self.sent_request()
         sender = self.state['brokers'][request['broker']]['email']
         self.enable()
@@ -140,12 +189,12 @@ class SortTests(FdbCase):
         report = {}
         found = inbound.inbox(self.state, 'app-password-for-test', Mailbox, report=report)
         self.assertEqual(sorted(item['kind'] for item in found), ['done', 'stranger'])
-        self.assertEqual(report['filed'], 2)
+        self.assertEqual(report['filed'], 1)
         self.assertEqual(set(boxes['"Data brokers/done"']), {b'1'})
-        self.assertEqual(set(boxes['"Data brokers/read_yourself"']), {b'1'})
-        self.assertEqual(list(boxes['INBOX']), [b'3'])
+        self.assertEqual(sorted(boxes['INBOX']), [b'2', b'3'])
         self.assertTrue(any(call[0] == 'create' for call in calls))
         self.assertTrue(any(call[:2] == ('uid', 'MOVE') for call in calls))
+        self.assertFalse(any(call[0] == 'expunge' for call in calls))
 
     def test_a_dot_delimiter_and_a_custom_parent_are_used(self):
         request = self.sent_request()
@@ -157,7 +206,7 @@ class SortTests(FdbCase):
         self.assertIn('Filed.done', boxes)
         self.assertEqual(list(boxes['INBOX']), [])
 
-    def test_already_read_mail_you_must_read_is_filed_to_read_yourself(self):
+    def test_already_read_mail_you_must_read_stays_in_the_inbox(self):
         request = self.sent_request()
         raw = self.raw_mail('other@somewhere-else.example', 'Re: ' + request['ref'], 'Please reply.', '<odd-later@example.com>')
         Mailbox, boxes, _ = self.mailbox({'INBOX': {b'1': raw}})
@@ -167,9 +216,8 @@ class SortTests(FdbCase):
         self.enable()
         report = {}
         self.assertEqual(inbound.inbox(self.state, 'app-password-for-test', Mailbox, report=report), [])
-        self.assertEqual(report['filed'], 1)
-        self.assertEqual(list(boxes['INBOX']), [])
-        self.assertTrue(boxes['"Data brokers/read_yourself"'])
+        self.assertEqual(report['filed'], 0)
+        self.assertEqual(list(boxes['INBOX']), [b'1'])
         self.assertFalse(boxes.get('"Data brokers/sent"'))
 
     def test_mail_already_read_is_filed_when_sort_is_turned_on_later(self):
@@ -299,21 +347,23 @@ class SortTests(FdbCase):
         with self.assertRaises(Exception):
             mailsettings.load()
         self.assertEqual(mailsort.status_folder({'requests': {'req-aaaaaaaa': {'state': 'done'}}}, {'ref': 'req-aaaaaaaa', 'kind': 'done'}), 'done')
-        self.assertEqual(mailsort.status_folder({'requests': {}}, {'ref': 'req-aaaaaaaa', 'kind': 'stranger'}), 'read_yourself')
-        self.assertGreaterEqual(set(mailsort.status_keys()), set(tracker.STATE_WORDS) - {'draft'})
-        self.assertIn('read_yourself', mailsort.status_keys())
+        self.assertEqual(mailsort.status_folder({'requests': {}}, {'ref': 'req-aaaaaaaa', 'kind': 'stranger'}), '')
+        self.assertEqual(mailsort.status_folder({'requests': {'req-aaaaaaaa': {'state': 'sent'}}}, {'ref': 'req-aaaaaaaa', 'kind': 'click_link'}), '')
+        self.assertNotIn('read_yourself', mailsort.status_keys())
+        self.assertNotIn('form', mailsort.status_keys())
 
     def test_gmail_refile_drops_the_old_status_label_and_skips_mail_already_in_place(self):
         self.person()
         mailbox = gmail.Gmail.__new__(gmail.Gmail)
         mailbox.headers = {}
-        mailbox.labels = {'Data brokers': 'Label_parent', 'Data brokers/sent': 'Label_sent', 'Data brokers/done': 'Label_done'}
+        mailbox.labels = {'Data brokers': 'Label_parent', 'Data brokers/sent': 'Label_sent', 'Data brokers/done': 'Label_done',
+                          'Data brokers/Receipts': 'Label_receipts'}
         calls = []
 
         def api(host, path, headers, body=None, expect=(200,), raw=False, limit=0):
             calls.append((path, json.loads(body) if body else None))
             if path.endswith('?format=minimal'):
-                return {'labelIds': ['Label_sent']}
+                return {'labelIds': ['Label_sent', 'Label_receipts']}
             return {}
 
         with mock.patch.object(mailapi, 'request', side_effect=api):
@@ -347,3 +397,174 @@ class SortTests(FdbCase):
         with mock.patch.object(mailapi, 'request', side_effect=api):
             self.assertFalse(mailbox.file('msg1', 'Data brokers', 'done'))
         self.assertEqual(calls, ['/v1.0/me/messages/msg1?$select=parentFolderId'])
+
+    def test_sequence_numbers_that_shift_before_filing_still_move_the_broker_reply(self):
+        request = self.sent_request()
+        sender = self.state['brokers'][request['broker']]['email']
+        self.enable()
+        Mailbox, boxes, calls = self.mailbox({
+            'INBOX': {
+                b'1': self.raw_mail('news@example.org', 'Unrelated', 'Hello.', '<old@example.com>'),
+                b'2': self.raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<shift@example.com>'),
+                b'3': self.raw_mail('other@example.org', 'Also unrelated', 'Hi.', '<stay@example.com>'),
+            }
+        }, shift=True)
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        inbound.inbox(self.state, 'app-password-for-test', Mailbox)
+        filed = b''.join(boxes.get('"Data brokers/done"', {}).values())
+        self.assertIn(b'shift@example.com', filed)
+        self.assertNotIn(b'stay@example.com', filed)
+        self.assertTrue(any(b'stay@example.com' in raw for raw in boxes['INBOX'].values()))
+        self.assertTrue(any(call[:2] == ('uid', 'MOVE') for call in calls))
+
+    def test_uidvalidity_change_skips_filing(self):
+        request = self.sent_request()
+        sender = self.state['brokers'][request['broker']]['email']
+        self.enable()
+        Mailbox, boxes, _ = self.mailbox({'INBOX': {b'1': self.raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<val@example.com>')}},
+                                         validity_on_write=b'9')
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        report = {}
+        found = inbound.inbox(self.state, 'app-password-for-test', Mailbox, report=report)
+        self.assertEqual([item['kind'] for item in found], ['done'])
+        self.assertEqual(report['filed'], 0)
+        self.assertEqual(list(boxes['INBOX']), [b'1'])
+        self.assertTrue(any('changed while mail was being read' in note for note in report['sort_notes']))
+
+    def test_move_without_uidplus_files_nothing_and_does_not_expunge(self):
+        request = self.sent_request()
+        sender = self.state['brokers'][request['broker']]['email']
+        self.enable()
+        Mailbox, boxes, calls = self.mailbox({'INBOX': {b'1': self.raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<nouid@example.com>')}},
+                                             uidplus=False, refuse_move=True)
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        report = {}
+        inbound.inbox(self.state, 'app-password-for-test', Mailbox, report=report)
+        self.assertEqual(report['filed'], 0)
+        self.assertEqual(list(boxes['INBOX']), [b'1'])
+        self.assertFalse(any(call[0] == 'expunge' for call in calls))
+        self.assertFalse(any(call[:2] == ('uid', 'COPY') for call in calls))
+
+    def test_uidplus_fallback_uses_uid_expunge_and_a_refused_store_does_not_copy_again(self):
+        request = self.sent_request()
+        sender = self.state['brokers'][request['broker']]['email']
+        self.enable()
+        raw = self.raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<plus@example.com>')
+        Mailbox, boxes, calls = self.mailbox({'INBOX': {b'1': raw}}, refuse_move=True)
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        inbound.inbox(self.state, 'app-password-for-test', Mailbox)
+        self.assertTrue(any(call[:2] == ('uid', 'EXPUNGE') for call in calls))
+        self.assertFalse(any(call[0] == 'expunge' for call in calls))
+        self.assertEqual(list(boxes['INBOX']), [])
+
+        request = self.sent_request()
+        sender = self.state['brokers'][request['broker']]['email']
+        raw = self.raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<hold@example.com>')
+        Mailbox, boxes, calls = self.mailbox({'INBOX': {b'1': raw}}, refuse_move=True, refuse_store=True)
+        inbound.inbox(self.state, 'app-password-for-test', Mailbox)
+        self.assertEqual(sum(1 for call in calls if call[:2] == ('uid', 'COPY')), 1)
+        inbound.inbox(self.state, 'app-password-for-test', Mailbox)
+        self.assertEqual(sum(1 for call in calls if call[:2] == ('uid', 'COPY')), 1)
+
+    def test_unrelated_same_domain_mail_and_click_link_stay_in_the_inbox(self):
+        request = self.sent_request()
+        sender = self.state['brokers'][request['broker']]['email']
+        self.enable()
+        Mailbox, boxes, _ = self.mailbox({
+            'INBOX': {
+                b'1': self.raw_mail(sender, 'Your invoice', 'Amount due.', '<invoice@example.com>'),
+                b'2': self.raw_mail(sender, 'Re: ' + request['ref'], 'Please click the link below to verify your email address and confirm your request.', '<link@example.com>'),
+                b'3': self.raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<forged@example.com>',
+                                    headers={'Authentication-Results': 'mx.example.com; dmarc=fail'}),
+            }
+        })
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        report = {}
+        found = inbound.inbox(self.state, 'app-password-for-test', Mailbox, report=report)
+        self.assertEqual(sorted(item['kind'] for item in found), ['click_link', 'unconfirmed', 'unconfirmed'])
+        self.assertEqual(report['filed'], 0)
+        self.assertEqual(sorted(boxes['INBOX']), [b'1', b'2', b'3'])
+
+    def test_a_persons_own_child_folder_is_left_alone(self):
+        request = self.sent_request()
+        sender = self.state['brokers'][request['broker']]['email']
+        self.enable()
+        kept = self.raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<kept@example.com>')
+        Mailbox, boxes, _ = self.mailbox({
+            'INBOX': {b'1': self.raw_mail(sender, 'Re: ' + request['ref'], 'We received your request.', '<ack2@example.com>')},
+            '"Data brokers/Receipts"': {b'1': kept},
+        })
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        inbound.inbox(self.state, 'app-password-for-test', Mailbox)
+        self.assertEqual(list(boxes['"Data brokers/Receipts"']), [b'1'])
+        self.assertTrue(boxes.get('"Data brokers/acknowledged"'))
+
+    def test_an_accented_or_ampersand_parent_is_recognized_again(self):
+        request = self.sent_request()
+        sender = self.state['brokers'][request['broker']]['email']
+        self.enable('Données')
+        Mailbox, boxes, _ = self.mailbox({'INBOX': {b'1': self.raw_mail(sender, 'Re: ' + request['ref'], 'We received your request.', '<acc@example.com>')}})
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        inbound.inbox(self.state, 'app-password-for-test', Mailbox)
+        self.assertTrue(any(name.startswith('Donn&AOk-es') or 'Donn&AOk-es' in name for name in boxes))
+        request['state'] = 'done'
+        report = {}
+        inbound.inbox(self.state, 'app-password-for-test', Mailbox, report=report)
+        self.assertEqual(report['filed'], 1)
+        self.assertTrue(any('done' in name and boxes[name] for name in boxes))
+
+        self.enable('A&B')
+        request['state'] = 'acknowledged'
+        Mailbox, boxes, _ = self.mailbox({'INBOX': {b'1': self.raw_mail(sender, 'Re: ' + request['ref'], 'We received your request.', '<amp@example.com>')}})
+        inbound.inbox(self.state, 'app-password-for-test', Mailbox)
+        request['state'] = 'done'
+        report = {}
+        inbound.inbox(self.state, 'app-password-for-test', Mailbox, report=report)
+        self.assertEqual(report['filed'], 1)
+
+    def test_graph_follows_child_folder_pages_and_skips_other_names(self):
+        self.person()
+        mailsettings.save({'transport': 'graph', 'tenant': 'common', 'client_id': 'fake-app', 'email': 'avery@example.com',
+                           'sort': {'enabled': True, 'parent': 'Data brokers'}})
+        mailbox = cloudmail.Graph.__new__(cloudmail.Graph)
+        mailbox.headers = {}
+        mailbox.folders_by_name = {'/Data brokers': 'parent-id'}
+        pages = [
+            {'value': [{'id': 'receipts', 'displayName': 'Receipts'}, {'id': 'sent-id', 'displayName': 'sent'}],
+             '@odata.nextLink': 'https://graph.microsoft.com/v1.0/me/mailFolders/parent-id/childFolders?$skiptoken=2'},
+            {'value': [{'id': 'done-id', 'displayName': 'done'}]},
+        ]
+
+        def api(host, path, headers, body=None, expect=(200,), raw=False, limit=0):
+            return pages.pop(0)
+
+        with mock.patch.object(mailapi, 'request', side_effect=api):
+            found = mailbox.sort_folders()
+        self.assertEqual(found, ['/v1.0/me/mailFolders/sent-id/messages', '/v1.0/me/mailFolders/done-id/messages'])
+
+    def test_filing_failure_still_shows_the_replies_already_read(self):
+        request = self.sent_request()
+        sender = self.state['brokers'][request['broker']]['email']
+        self.enable()
+        Mailbox, _, _ = self.mailbox({'INBOX': {b'1': self.raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<show@example.com>')}})
+        out = io.StringIO()
+        with mock.patch.object(inbound, 'reach', lambda connect, host, options=None: Mailbox(host)), \
+                mock.patch.dict(os.environ, {'FDB_IMAP_HOST': 'imap.example.com', 'FDB_IMAP_PASS': 'app-password-for-test'}), \
+                mock.patch.object(inbound, 'imap_ensure', side_effect=RuntimeError('folder refused')), \
+                contextlib.redirect_stdout(out):
+            commands.do_inbox(self.state)
+        self.assertIn('they say it is done', out.getvalue().lower())
+        self.assertIn('filing stopped', out.getvalue())
+
+    def test_a_second_sort_run_does_not_download_already_filed_bodies_again(self):
+        request = self.sent_request()
+        sender = self.state['brokers'][request['broker']]['email']
+        self.enable()
+        Mailbox, _, calls = self.mailbox({'INBOX': {b'1': self.raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<once@example.com>')}})
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        inbound.inbox(self.state, 'app-password-for-test', Mailbox)
+        first = sum(1 for call in calls if call[0] == 'fetch' and call[1] == '(BODY.PEEK[])')
+        inbound.inbox(self.state, 'app-password-for-test', Mailbox)
+        second = sum(1 for call in calls if call[0] == 'fetch' and call[1] == '(BODY.PEEK[])')
+        self.assertEqual(first, 1)
+        self.assertEqual(second, 1)

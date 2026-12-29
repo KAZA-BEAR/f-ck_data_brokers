@@ -74,7 +74,7 @@ def save(settings: MailSettings, credential: str | None = None) -> None:
         out.write(json.dumps(settings, indent=2).encode())
         if credential:
             vault.access(settings, 'save', credential)
-        if old.get('remember') and old != settings:
+        if old.get('remember') and {key: value for key, value in old.items() if key != 'sort'} != {key: value for key, value in settings.items() if key != 'sort'}:
             try:
                 vault.access(old, 'clear')
             except errors.Oops:

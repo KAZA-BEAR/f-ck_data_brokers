@@ -175,8 +175,8 @@ class Gmail:
 
     def sort_labels(self) -> list[str]:
         parent = mailsort.config()['parent']
-        prefix = parent + '/'
-        return [ident for name, ident in self.listed_labels().items() if name == parent or name.startswith(prefix)]
+        wanted = {parent + '/' + key for key in mailsort.status_keys()}
+        return [ident for name, ident in self.listed_labels().items() if name in wanted]
 
     def ensure_label(self, name: str) -> str:
         labels = self.listed_labels()
@@ -199,8 +199,8 @@ class Gmail:
         current = mailapi.request(self.host, path + '?format=minimal', self.headers).get('labelIds') or []
         if not isinstance(current, list):
             current = []
-        prefix = parent + '/'
-        stale = [ident for name, ident in self.listed_labels().items() if name.startswith(prefix) and ident != label]
+        status_names = {parent + '/' + key for key in mailsort.status_keys()}
+        stale = [ident for name, ident in self.listed_labels().items() if name in status_names and ident != label]
         add = [] if label in current else [label]
         remove = [ident for ident in ['INBOX', 'SPAM', *stale] if ident in current]
         if not add and not remove:
