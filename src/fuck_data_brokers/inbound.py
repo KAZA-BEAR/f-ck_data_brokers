@@ -237,7 +237,7 @@ def believed_bounce(profile: Profile, request: Request, broker: Broker, sender: 
     return home not in SHARED_MAIL and under(domain, home)
 
 
-def unreadable(state: State, sent: dict[str, Request], seen: set[str], ref: str | None, raw: bytes, problem: BaseException) -> dict[str, Any] | None:
+def unreadable(state: State, sent: dict[str, Request], seen: set[str], ref: str | None, raw: bytes, problem: BaseException, act: bool = True) -> dict[str, Any] | None:
     """One message the reader cannot take apart, such as one in a character set nobody knows. It is listed once, and
     the rest are still read: one odd message, or one made to trip the reader, must not stop every run after it."""
     try:
@@ -247,8 +247,10 @@ def unreadable(state: State, sent: dict[str, Request], seen: set[str], ref: str 
     ident = ident or 'sha256:' + hashlib.sha256(raw).hexdigest()
     ref = ref or next((r for r in re.findall(r'req-[0-9a-f]{8}', raw.decode('utf-8', 'replace').lower()) if r in sent), '')
     if ident in seen:
-        return None
-    seen.add(ident)
+        if act:
+            return None
+    elif act:
+        seen.add(ident)
     if not ref:
         return None
     return {'ref': ref, 'broker': state['brokers'][sent[ref]['broker']]['name'], 'kind': 'unreadable', 'answer': None,
@@ -284,8 +286,9 @@ def saved_reply(path: Path) -> str:
     return raw.decode('utf-8-sig', 'replace')
 
 
-def read_message(state: State, profile: Profile, sent: dict[str, Request], mine: set[str], seen: set[str], ref: str | None, how: str, raw: bytes, fallback: str | None = None) -> dict[str, Any] | None:
-    """What one downloaded message means for your requests: an item to list, or None for mail that is not about them."""
+def read_message(state: State, profile: Profile, sent: dict[str, Request], mine: set[str], seen: set[str], ref: str | None, how: str, raw: bytes, fallback: str | None = None, act: bool = True) -> dict[str, Any] | None:
+    """What one downloaded message means for your requests: an item to list, or None for mail that is not about them.
+    With act false, a message already read is classified again for filing and the request is left as it is."""
     message = email.message_from_bytes(raw, policy=email.policy.default)
     sender, part = addresses.sender(message['From']), message.get_body(('plain', 'html'))
     body = part.get_content() if part else ''
@@ -299,9 +302,10 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
         ref = next((r for r in re.findall(r'req-[0-9a-f]{8}', full) if r in sent), '') or next((r for r, request in sent.items() if answers_letter(request, quoted)), '')
         if not ref and fallback:
             ref, how = fallback, 'domain'
-    if ident in seen or yours(profile, mine, sender):
+    if yours(profile, mine, sender) or (ident in seen and act):
         return None
-    seen.add(ident)  # downloaded once, read once: a bounce of other mail, or of an old address, is not fetched again
+    if act:
+        seen.add(ident)  # downloaded once, read once: a bounce of other mail, or of an old address, is not fetched again
     named = '' if ref or how != 'platform' else named_request(state, sent, str(message['From']) + '\n' + str(message['Subject']) + '\n' + body[:3000])
     if named:
         return {'ref': named, 'broker': state['brokers'][sent[named]['broker']]['name'], 'kind': 'unconfirmed', 'reads_as': replies.classify(body),
@@ -350,6 +354,8 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
     # either is read, and any other address is listed for you to read.
     theirs = sender == (broker.get('email') or '').lower() or any(under(addresses.plain_domain(sender), domain) for domain in own) or platform(sender) and (ref in full or threaded)
     if bounce or addresses.plain_domain(sender) and theirs:
+        if not act:
+            return {'ref': ref, 'broker': broker['name'], 'kind': replies.reply_kind(state, ref, text, automatic=automatic), 'answer': None}
         return replies.read_reply(state, ref, text, automatic=automatic)
     return {'ref': ref, 'broker': broker['name'], 'kind': 'stranger', 'answer': None, 'meaning': 'A reply came from ' + (sender or 'an unknown address') + ', which is not the broker\'s own address, so I changed nothing. Read it yourself; if it is theirs, paste it with "reply".'}
 
@@ -525,18 +531,13 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
             out.append(found)
         return found
 
-    def already_filed(pick, raw):
-        """A message read on an earlier run: enough to file it, without reading the reply again."""
-        ref = pick[0] or pick[2]
-        if not ref:
-            try:
-                full = raw.decode('utf-8', 'replace').lower()
-            except Exception:
-                return None
-            ref = next((r for r in re.findall(r'req-[0-9a-f]{8}', full) if r in sent), '')
-        if not ref or ref not in sent:
-            return None
-        return {'ref': ref, 'kind': None, 'broker': state['brokers'][sent[ref]['broker']]['name']}
+    def already_read(pick, raw):
+        """A message read on an earlier run: classify it again for filing, without acting on the reply."""
+        ref, how, fallback = pick
+        try:
+            return read_message(state, profile, sent, mine, seen, ref, how, raw, fallback, act=False)
+        except Exception as problem:  # one odd message never stops the rest, nor every run after it
+            return unreadable(state, sent, seen, ref, raw, problem, act=False)
 
     def remember(handle, item, here):
         if sorting['enabled'] and item:
@@ -555,15 +556,15 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                         continue
                     if seen_before:
                         if sorting['enabled']:
-                            remember(provider_id, already_filed(pick, download()), '')
+                            remember(provider_id, already_read(pick, download()), '')
                         continue
                     found = consume(pick, download())
                     remember(provider_id, found, '')
                 if sorting['enabled']:
                     for provider_id, item, _here in filing:
                         try:
-                            client.file(provider_id, sorting['parent'], mailsort.status_folder(state, item))
-                            filed += 1
+                            if client.file(provider_id, sorting['parent'], mailsort.status_folder(state, item)):
+                                filed += 1
                         except Exception as problem:
                             sort_notes.append('A message was not filed: ' + (str(problem) or type(problem).__name__)[:120])
             finished = True
@@ -618,7 +619,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                     raw = next((item[1] for item in box.fetch(number, '(BODY.PEEK[])')[1] if isinstance(item, tuple)), None)
                     if raw is None:
                         continue
-                    found = already_filed(pick, raw) if seen_before else consume(pick, raw)
+                    found = already_read(pick, raw) if seen_before else consume(pick, raw)
                     remember((wire, number), found, plain_mailbox(wire) if isinstance(wire, str) else '')
             if sorting['enabled'] and filing:
                 parent = sorting['parent']

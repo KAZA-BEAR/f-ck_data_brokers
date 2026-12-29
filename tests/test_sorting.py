@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from unittest import mock
 
-from fuck_data_brokers import cli, commands, gmail, inbound, mailapi, mailsettings, mailsort, storage, tracker
+from fuck_data_brokers import cli, cloudmail, commands, gmail, inbound, mailapi, mailsettings, mailsort, storage, tracker
 
 from .support import FdbCase
 from .test_inbox import InboxTests, imap_heads
@@ -157,6 +157,21 @@ class SortTests(FdbCase):
         self.assertIn('Filed.done', boxes)
         self.assertEqual(list(boxes['INBOX']), [])
 
+    def test_already_read_mail_you_must_read_is_filed_to_read_yourself(self):
+        request = self.sent_request()
+        raw = self.raw_mail('other@somewhere-else.example', 'Re: ' + request['ref'], 'Please reply.', '<odd-later@example.com>')
+        Mailbox, boxes, _ = self.mailbox({'INBOX': {b'1': raw}})
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        self.assertEqual([item['kind'] for item in inbound.inbox(self.state, 'app-password-for-test', Mailbox)], ['stranger'])
+        self.assertEqual(request['state'], 'sent')
+        self.enable()
+        report = {}
+        self.assertEqual(inbound.inbox(self.state, 'app-password-for-test', Mailbox, report=report), [])
+        self.assertEqual(report['filed'], 1)
+        self.assertEqual(list(boxes['INBOX']), [])
+        self.assertTrue(boxes['"Data brokers/read_yourself"'])
+        self.assertFalse(boxes.get('"Data brokers/sent"'))
+
     def test_mail_already_read_is_filed_when_sort_is_turned_on_later(self):
         request = self.sent_request()
         sender = self.state['brokers'][request['broker']]['email']
@@ -205,7 +220,7 @@ class SortTests(FdbCase):
             {'name': 'Message-ID', 'value': '<g@example.com>'}]}}
         results = [{'emailAddress': 'avery@example.com'}, {'messages': [{'id': 'one'}]}, head, {'raw': gmail.encoded(raw)},
                    {'messages': []}, {'labels': []},
-                   {'id': 'Label_parent'}, {'id': 'Label_done'}, {'id': 'one'}]
+                   {'id': 'Label_parent'}, {'id': 'Label_done'}, {'labelIds': ['INBOX']}, {'id': 'one'}]
         with mock.patch.dict(os.environ, {'FDB_GMAIL_ACCESS_TOKEN': 'fake'}), mock.patch.object(mailapi, 'request', side_effect=results) as api:
             found = inbound.inbox(self.state)
         self.assertEqual([item['kind'] for item in found], ['done'])
@@ -213,7 +228,7 @@ class SortTests(FdbCase):
         self.assertEqual(len(modify), 1)
         body = json.loads(modify[0].args[3])
         self.assertEqual(body['addLabelIds'], ['Label_done'])
-        self.assertEqual(body['removeLabelIds'], ['INBOX', 'SPAM'])
+        self.assertEqual(body['removeLabelIds'], ['INBOX'])
 
     def test_graph_moves_into_a_child_folder_when_sort_is_on(self):
         self.person()
@@ -239,6 +254,8 @@ class SortTests(FdbCase):
                 return {'id': 'parent-id'}
             if path.endswith('/childFolders') and body:
                 return {'id': 'done-id'}
+            if path.startswith('/v1.0/me/messages/msg1?'):
+                return {'parentFolderId': 'inbox'}
             if path.endswith('/move'):
                 return {'id': 'msg1'}
             raise AssertionError(path)
@@ -285,3 +302,48 @@ class SortTests(FdbCase):
         self.assertEqual(mailsort.status_folder({'requests': {}}, {'ref': 'req-aaaaaaaa', 'kind': 'stranger'}), 'read_yourself')
         self.assertGreaterEqual(set(mailsort.status_keys()), set(tracker.STATE_WORDS) - {'draft'})
         self.assertIn('read_yourself', mailsort.status_keys())
+
+    def test_gmail_refile_drops_the_old_status_label_and_skips_mail_already_in_place(self):
+        self.person()
+        mailbox = gmail.Gmail.__new__(gmail.Gmail)
+        mailbox.headers = {}
+        mailbox.labels = {'Data brokers': 'Label_parent', 'Data brokers/sent': 'Label_sent', 'Data brokers/done': 'Label_done'}
+        calls = []
+
+        def api(host, path, headers, body=None, expect=(200,), raw=False, limit=0):
+            calls.append((path, json.loads(body) if body else None))
+            if path.endswith('?format=minimal'):
+                return {'labelIds': ['Label_sent']}
+            return {}
+
+        with mock.patch.object(mailapi, 'request', side_effect=api):
+            self.assertTrue(mailbox.file('one', 'Data brokers', 'done'))
+        self.assertEqual(calls[-1][1], {'addLabelIds': ['Label_done'], 'removeLabelIds': ['Label_sent']})
+
+        calls.clear()
+
+        def already(host, path, headers, body=None, expect=(200,), raw=False, limit=0):
+            calls.append(path)
+            if path.endswith('?format=minimal'):
+                return {'labelIds': ['Label_done']}
+            raise AssertionError(path)
+
+        with mock.patch.object(mailapi, 'request', side_effect=already):
+            self.assertFalse(mailbox.file('one', 'Data brokers', 'done'))
+        self.assertEqual(calls, ['/gmail/v1/users/me/messages/one?format=minimal'])
+
+    def test_graph_skips_a_message_already_in_the_status_folder(self):
+        mailbox = cloudmail.Graph.__new__(cloudmail.Graph)
+        mailbox.headers = {}
+        mailbox.folders_by_name = {'/Data brokers': 'parent-id', 'parent-id/done': 'done-id'}
+        calls = []
+
+        def api(host, path, headers, body=None, expect=(200,), raw=False, limit=0):
+            calls.append(path)
+            if path.endswith('?$select=parentFolderId'):
+                return {'parentFolderId': 'done-id'}
+            raise AssertionError(path)
+
+        with mock.patch.object(mailapi, 'request', side_effect=api):
+            self.assertFalse(mailbox.file('msg1', 'Data brokers', 'done'))
+        self.assertEqual(calls, ['/v1.0/me/messages/msg1?$select=parentFolderId'])

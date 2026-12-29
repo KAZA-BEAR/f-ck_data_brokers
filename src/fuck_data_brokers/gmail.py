@@ -190,10 +190,22 @@ class Gmail:
         self.listed_labels()[name] = ident
         return ident
 
-    def file(self, message_id: str, parent: str, leaf: str) -> None:
-        """Put one message under the parent label and take it out of the inbox and spam."""
+    def file(self, message_id: str, parent: str, leaf: str) -> bool:
+        """Put one message under the parent label and take it out of the inbox, spam, and any earlier status label.
+        Returns whether the message moved."""
         self.ensure_label(parent)
         label = self.ensure_label(parent + '/' + leaf)
-        mailapi.request(self.host, self.base + '/messages/' + mailapi.message_id(message_id) + '/modify',
+        path = self.base + '/messages/' + mailapi.message_id(message_id)
+        current = mailapi.request(self.host, path + '?format=minimal', self.headers).get('labelIds') or []
+        if not isinstance(current, list):
+            current = []
+        prefix = parent + '/'
+        stale = [ident for name, ident in self.listed_labels().items() if name.startswith(prefix) and ident != label]
+        add = [] if label in current else [label]
+        remove = [ident for ident in ['INBOX', 'SPAM', *stale] if ident in current]
+        if not add and not remove:
+            return False
+        mailapi.request(self.host, path + '/modify',
                         {**self.headers, 'Content-Type': 'application/json'},
-                        json.dumps({'addLabelIds': [label], 'removeLabelIds': ['INBOX', 'SPAM']}).encode())
+                        json.dumps({'addLabelIds': add, 'removeLabelIds': remove}).encode())
+        return True

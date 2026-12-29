@@ -985,6 +985,14 @@ def one_email_only(profile: Profile, theirs: str, original: str) -> list[str]:
     return given if searched else []
 
 
+def reply_kind(state: State, ref: str, text: str, automatic: bool = False) -> str:
+    """The kind a reply would be read as, without recording it or changing the request."""
+    request = state['requests'][ref]
+    broker = state['brokers'][request['broker']]
+    theirs = without_our_words(str(text)[:READ_LIMIT], our_letters(state, request))
+    return classify(theirs, state.get('learned', ()), automatic, letter=request['body'], company=broker['name'])
+
+
 def read_reply(state: State, ref: str | None, text: str, automatic: bool = False) -> dict[str, Any]:
     """Record a broker's reply and say what to do. Returns the answer to send, if there is one."""
     profile = person.need_profile(state)

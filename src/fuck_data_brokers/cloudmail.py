@@ -190,11 +190,16 @@ class Graph:
                 found.append('/v1.0/me/mailFolders/' + mailapi.message_id(item['id']) + '/messages')
         return found
 
-    def file(self, message_id: str, parent: str, leaf: str) -> None:
+    def file(self, message_id: str, parent: str, leaf: str) -> bool:
+        """Move one message into the status folder. Returns whether the message moved."""
         root = self.ensure_folder(parent)
         dest = self.ensure_folder(leaf, root)
+        current = mailapi.request(self.host, '/v1.0/me/messages/' + mailapi.message_id(message_id) + '?$select=parentFolderId', self.headers)
+        if current.get('parentFolderId') == dest:
+            return False
         mailapi.request(self.host, '/v1.0/me/messages/' + mailapi.message_id(message_id) + '/move',
                         self.json_headers(), json.dumps({'destinationId': dest}).encode(), expect=(200, 201))
+        return True
 
 
 PROVIDERS = {'graph': (microsoft, Graph), 'gmail': (gmail.google, gmail.Gmail)}
