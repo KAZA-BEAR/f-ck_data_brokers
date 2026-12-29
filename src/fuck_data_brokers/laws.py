@@ -438,7 +438,8 @@ def covers(place: str, entry: Broker, key: str = '') -> bool:
     if key.startswith('step-') or entry.get('regional'):
         return False
     only = entry.get('only', PLACES)
-    return place in only or (place in ('spain', 'austria', 'netherlands') and 'eu' in only)
+    # A company saved before Oklahoma had a letter of its own names "another US state" for it.
+    return place in only or (place in ('spain', 'austria', 'netherlands') and 'eu' in only) or (place == 'oklahoma' and 'us_other' in only)
 
 
 def applicable(law: str) -> str:
