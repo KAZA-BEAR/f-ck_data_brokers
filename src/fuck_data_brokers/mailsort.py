@@ -158,7 +158,7 @@ class Memory:
         saved = state.get('sort_seen')
         owner = digest(mailbox.lower())
         kept: dict[str, Any] = saved if isinstance(saved, dict) and saved.get('mailbox') == owner else {'mailbox': owner}
-        for part in ('mail', 'filed'):
+        for part in ('mail', 'filed', 'unreadable'):
             old = kept.get(part)
             kept[part] = {key: value for key, value in old.items() if isinstance(value, dict)} if isinstance(old, dict) else {}
         state['sort_seen'] = kept
@@ -167,6 +167,7 @@ class Memory:
         self.filed_ids = {record.get('id') for record in self.filed.values()}
         self.listed: set[str] = set()
         self.taken: set[str] = set()  # Message-IDs some message already stands for
+        self.unreadable: dict[str, dict[str, Any]] = kept['unreadable']  # messages too large or unreadable, by id
         self.fresh: set[str] = set()
         self.whole = True  # whether every folder was listed in full
 
@@ -225,6 +226,8 @@ class Memory:
     def prune(self) -> None:
         if not self.whole:
             return
+        for key in [key for key in self.unreadable if key not in self.listed]:
+            del self.unreadable[key]
         for key in [key for key in self.mail if key not in self.listed]:
             del self.mail[key]
         held = self.fresh | {entry.get('print') for entry in self.mail.values()}

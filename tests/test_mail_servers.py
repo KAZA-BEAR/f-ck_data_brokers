@@ -1019,3 +1019,64 @@ class AlreadyInPlaceTests(CloudFilingTests):
         self.assertEqual(fake.fingerprints()['<one>'], {'Data brokers/acknowledged'})
         self.run_inbox(fake)
         self.assertEqual(self.filing_calls(fake), [])
+
+
+class OneDownloadTests(CloudFilingTests):
+    """A message that cannot be downloaded only for filing is passed over; the others are still filed."""
+
+    def downloads(self, fake, needle):
+        return sum(1 for path in fake.calls if needle in path)
+
+    def test_a_message_too_large_to_download_does_not_stop_the_others(self):
+        for make, big, other in ((GmailFake, '/big?format=raw', '/ok?format=raw'), (GraphFake, '/messages/big/$value', '/messages/ok/$value')):
+            with self.subTest(provider=make.__name__):
+                self.state.pop('read', None)
+                self.state.pop('sort_seen', None)
+                self.request['state'] = 'sent'
+                fake = make()
+                fake.add('big', self.sender, self.subject, DONE, '<big>')
+                fake.add('ok', self.sender, self.subject, DONE, '<ok>')
+                self.state['read'] = ['<big>', '<ok>']  # read before sorting was on, so both are downloaded only to file them
+                fake.faults[big] = mailapi.Unreadable(fake.host)
+                report = self.run_inbox(fake)
+                self.assertEqual((report['filed'], report['sort_notes']), (1, []))
+                self.assertEqual(fake.fingerprints()['<big>'], {'INBOX'} if make is GmailFake else 'Inbox')
+                self.run_inbox(fake)
+                self.assertEqual(self.downloads(fake, big), 0, 'a message too large once is not tried again')
+                self.assertEqual(self.downloads(fake, other), 0)
+
+    def test_a_new_message_too_large_inside_a_status_folder_does_not_stop_filing(self):
+        for make in (GmailFake, GraphFake):
+            with self.subTest(provider=make.__name__):
+                self.state.pop('read', None)
+                self.state.pop('sort_seen', None)
+                self.request['state'] = 'sent'
+                fake = make()
+                if make is GmailFake:
+                    where = {'labels': (fake.label_id('Data brokers/acknowledged'),)}
+                    big = '/big?format=raw'
+                else:
+                    where = {'folder': fake._make_folder('acknowledged', fake._make_folder('Data brokers', None)['id'])['id']}
+                    big = '/messages/big/$value'
+                fake.add('big', self.sender, self.subject, ACK, '<big>', **where)
+                fake.add('new', self.sender, self.subject, DONE, '<new>')
+                fake.faults[big] = mailapi.Unreadable(fake.host)
+                report = self.run_inbox(fake)
+                self.assertEqual((self.kinds, report['filed'], report['sort_notes']), (['done'], 1, []))
+
+    def test_a_message_deleted_before_its_download_does_not_stop_the_others(self):
+        for make, big in ((GmailFake, '/gone?format=raw'), (GraphFake, '/messages/gone/$value')):
+            with self.subTest(provider=make.__name__):
+                self.state.pop('read', None)
+                self.state.pop('sort_seen', None)
+                self.request['state'] = 'sent'
+                fake = make()
+                fake.add('gone', self.sender, self.subject, DONE, '<gone>')
+                fake.add('ok', self.sender, self.subject, DONE, '<ok>')
+                self.state['read'] = ['<gone>', '<ok>']
+                fake.faults[big] = mailapi.Rejected(fake.host, 404, b'')
+                report = self.run_inbox(fake)
+                self.assertEqual((report['filed'], report['sort_notes']), (1, []))
+                fake.faults = {}
+                self.run_inbox(fake)
+                self.assertEqual(self.downloads(fake, big), 1, 'it is tried again, in case it comes back')

@@ -46,6 +46,14 @@ def message_list(read: Callable[[Client, float], Iterator[MailItem]]) -> Callabl
 USAGE_LIMITS = ('dailyLimitExceeded', 'rateLimitExceeded', 'userRateLimitExceeded')
 
 
+class Unreadable(errors.Oops):
+    """One message that cannot be had: too large to download, or not returned in a readable form. Every other message is
+    still there to be had."""
+
+    def __init__(self, host: str, why: str = '') -> None:
+        super().__init__(why or 'Response from ' + host + ' was too large.')
+
+
 class Rejected(errors.Oops):
     def __init__(self, service: str, status: int, body: bytes) -> None:
         self.status = status
@@ -91,7 +99,7 @@ def request(host: str, path: str, headers: dict[str, str], body: bytes | None = 
         if response.status not in expect:
             raise Rejected(host, response.status, data[:8192])
         if len(data) > limit:
-            raise errors.Oops('Response from ' + host + ' was too large.')
+            raise Unreadable(host)
         if raw:
             return data
         value = json.loads(data)

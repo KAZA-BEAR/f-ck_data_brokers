@@ -112,11 +112,11 @@ class Gmail:
         result = mailapi.request(self.host, path + '?format=raw', self.headers, limit=24 * 1024 * 1024)
         raw = result.get('raw')
         if not isinstance(raw, str) or not raw:
-            raise errors.Oops('Gmail did not return the requested message.')
+            raise mailapi.Unreadable(self.host, 'Gmail did not return the requested message.')
         try:
             return base64.b64decode(raw + '=' * (-len(raw) % 4), altchars=b'-_', validate=True)
         except ValueError:
-            raise errors.Oops('Gmail returned unreadable mail.') from None
+            raise mailapi.Unreadable(self.host, 'Gmail returned unreadable mail.') from None
 
     @mailapi.message_list
     def messages(self, since: float) -> Iterator[MailItem]:

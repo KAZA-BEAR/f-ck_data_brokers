@@ -865,6 +865,8 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
             return
         raw = download()
         if raw is None:
+            if key:
+                memory.listed.add(key)  # still in the mailbox, even when filing could not download it
             return
         count = len(seen)
         found = consume(pick, raw)
@@ -880,6 +882,8 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
             raw = download()
             if raw is not None:
                 fetched.append((key, mark, ident, pick, raw, handle, inside))
+            elif key:
+                memory.listed.add(key)
         fetched.sort(key=lambda entry: not entry[6])  # the filed copy before any other
         rest = []
         for key, mark, ident, pick, raw, handle, inside in fetched:
@@ -911,12 +915,31 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                             consume(pick, download())
                 else:
                     memory = mailsort.Memory(state, settings['transport'] + ' ' + profile['email'])
+
+                    def for_filing(memory, key, mark, ident, download):
+                        """A download made only to file a message. One that cannot be had is passed over: a message gone
+                        meanwhile for this run, one too large or unreadable for good, since it will not change."""
+                        def fetch():
+                            if key in memory.unreadable:
+                                return None
+                            try:
+                                return download()
+                            except mailapi.Unreadable:
+                                memory.unreadable[key] = {'id': mailsort.digest(ident)}
+                            except mailapi.Rejected as problem:
+                                if problem.status != 404:
+                                    raise
+                            return None
+                        return fetch
+
                     for *head, download, provider_id in client.messages(first - clock.DAY):
                         look(memory, provider_id, head, download, provider_id)
                     finished = True  # from here on the replies are kept, whatever sorting runs into
                     try:
                         for *head, download, provider_id in client.filed_messages(first - clock.DAY):
-                            look(memory, provider_id, head, download, provider_id, inside=True)
+                            mark = mailsort.digest(addresses.sender(head[0]), head[1], str(head[2] or '').strip())
+                            look(memory, provider_id, head, for_filing(memory, provider_id, mark, str(head[2] or '').strip(), download), provider_id, inside=True)
+                        later[:] = [entry[:4] + (for_filing(memory, entry[0], entry[1], entry[2], entry[4]),) + entry[5:] for entry in later]
                         settle(memory)
                         for provider_id, item, key, inside in filing:
                             leaf = mailsort.status_folder(state, item) if mailsort.to_file(item, inside) else ''
