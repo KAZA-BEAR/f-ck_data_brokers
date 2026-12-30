@@ -12,7 +12,7 @@ import json
 import os
 from unittest import mock
 
-from fuck_data_brokers import errors, inbound, mailapi, mailsettings, mcp_server, storage, tracker
+from fuck_data_brokers import errors, inbound, mailapi, mailsettings, mcp_server, records, storage, tracker
 
 from .mail_servers import BAD, DROP, NO, GmailFake, GraphFake, ImapServer
 from .support import FdbCase
@@ -459,6 +459,50 @@ class ExactMessageTests(MailServerChecks):
                 self.assertEqual(server.contents('Data brokers/done'), [raw])
                 if copyuid:
                     self.assertEqual(server.body_fetches(), 0)
+
+
+class WaitingAnswerTests(MailServerChecks):
+    def setUp(self):
+        super().setUp()
+        self.request, self.sender = self.imap_broker_mail()
+        self.enable()
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        self.server = ImapServer({'INBOX': []}).__enter__()
+        self.addCleanup(self.server.__exit__)
+
+    def refuse(self, ident):
+        raw = raw_mail(self.sender, 'Re: ' + self.request['ref'], 'We cannot process your request.', ident)
+        self.server._add('INBOX', raw)
+        return raw
+
+    def run_inbox(self):
+        report = {}
+        inbound.inbox(self.state, 'app-password-for-test', self.server.connect, report=report)
+        return report['filed']
+
+    def test_a_refusal_stays_in_the_inbox_until_its_answer_is_sent(self):
+        first = self.refuse('<first@x>')
+        self.assertEqual(self.run_inbox(), 0)
+        self.assertEqual([item['label'] for item in self.state['mail']], ['answer-refused'])
+        self.assertEqual(self.run_inbox(), 0, 'it waits on later runs too')
+        self.assertEqual(self.server.contents('INBOX'), [first])
+        records.clear_mail(self.state, lambda item: True)
+        self.assertEqual(self.run_inbox(), 1)
+        self.assertEqual(self.server.contents('Data brokers/answered'), [first])
+
+        second = self.refuse('<second@x>')
+        self.assertEqual(self.run_inbox(), 0, 'the final notice is waiting too')
+        self.assertEqual([item['label'] for item in self.state['mail']], ['final-notice'])
+        records.clear_mail(self.state, lambda item: True)
+        self.assertEqual(self.run_inbox(), 2)
+        self.assertCountEqual(self.server.contents('Data brokers/refused'), [first, second])
+
+    def test_mail_waiting_for_another_request_holds_nothing_back(self):
+        other = tracker.prepare(self.state, 1)[0]
+        tracker.mark_sent(self.state, [other['ref']])
+        records.queue(self.state, self.state['profile'], self.state['brokers'][other['broker']], other['ref'], 'reminder', 'A reminder', 'Please answer.')
+        self.server._add('INBOX', raw_mail(self.sender, 'Re: ' + self.request['ref'], ACK, '<ack@x>'))
+        self.assertEqual(self.run_inbox(), 1)
 
 
 class GmailServerTests(MailServerChecks):

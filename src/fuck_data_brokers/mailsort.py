@@ -19,7 +19,7 @@ LEAF = re.compile(r'^[a-z][a-z0-9_]{0,39}$')
 STAY = ('unconfirmed', 'stranger', 'unreadable', 'unclear', 'delayed',
         'click_link', 'use_form', 'wants_id', 'wants_details', 'moved')
 # Request states that still need the person, even if an earlier accepted reply could otherwise be filed.
-STAY_STATES = ('draft', 'form', 'id_wall', 'form_blocked', 'form_followup', 'answer_waiting')
+STAY_STATES = ('draft', 'form', 'id_wall', 'form_blocked', 'form_followup')
 
 
 def parent_name(value: object) -> str:
@@ -83,7 +83,10 @@ def status_folder(state: State, item: dict[str, Any]) -> str:
     ref = item.get('ref')
     request = state.get('requests', {}).get(ref) if ref else None
     key = str((request or {}).get('state') or '')
-    if key in tracker.STATE_WORDS and key not in STAY_STATES:
+    # An answer, final notice or reminder still to go out keeps the request in front of the person.
+    if any(isinstance(waiting, dict) and waiting.get('ref') == ref for waiting in state.get('mail') or ()):
+        return ''
+    if key in status_keys():
         return key
     return ''
 
@@ -95,8 +98,8 @@ def folder_path(parent: str, leaf: str, delimiter: str = '/') -> str:
 
 
 def status_keys() -> tuple[str, ...]:
-    """Every subfolder sorting may create or touch."""
-    return tuple(key for key in tracker.STATE_WORDS if key not in STAY_STATES)
+    """Every subfolder sorting may create or touch. "answer_waiting" is only a label status shows, never a request's state."""
+    return tuple(key for key in tracker.STATE_WORDS if key not in STAY_STATES and key != 'answer_waiting')
 
 
 def status_line(settings: MailSettings | None = None) -> str:
