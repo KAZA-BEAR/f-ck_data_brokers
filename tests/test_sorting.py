@@ -330,7 +330,7 @@ class SortTests(FdbCase):
                 mock.patch.dict(os.environ, {'FDB_IMAP_HOST': 'imap.example.com', 'FDB_IMAP_PASS': 'app-password-for-test'}), \
                 contextlib.redirect_stdout(out):
             commands.do_inbox(self.state)
-        self.assertIn('Filed 1 messages into "Data brokers/" by status.', out.getvalue())
+        self.assertIn('Filed 1 message into "Data brokers" by status.', out.getvalue())
 
     def test_sort_help_and_unreadable_settings(self):
         with contextlib.redirect_stdout(io.StringIO()) as shown, self.assertRaises(SystemExit):

@@ -772,7 +772,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
 
     sorting = mailsort.config(settings := mailsettings.load(profile))
     filing: list[tuple[Any, dict[str, Any], str, bool]] = []  # handle, item, its key in memory, whether it is in a status folder
-    filed = 0
+    filed, filed_into = 0, sorting['parent']
     sort_notes: list[str] = []
     if sorting['enabled']:
         state.pop('sort_held', None)  # copies an earlier way of filing left behind; nothing is done about them now
@@ -1103,7 +1103,8 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                         delim, listed = listed_mailboxes(box)
                         offers = imap_offers(box)
                         root, delim = imap_root(box, offers, sorting['parent'], delim, listed)
-                        prefix = root + sorting['parent'] + delim
+                        filed_into = root + sorting['parent']
+                        prefix = filed_into + delim
                         wanted_leaves = set(mailsort.status_keys())
 
                         def is_status(key):
@@ -1150,5 +1151,5 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
         if not finished:  # the caller never gets the list, and no later run reads this mail again
             set_aside(state, out)
     if report is not None:
-        report.update(filed=filed, parent=sorting['parent'], sort_notes=sort_notes)
+        report.update(filed=filed, parent=addresses.printable(filed_into), sort_notes=sort_notes)
     return out

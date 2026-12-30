@@ -311,7 +311,7 @@ def do_letters(state: State, limit: int = 20, match: str | None = None, everythi
         print('\nReview the letters here, then run "send" to use SimpleLogin. Opening a draft manually bypasses your alias.\n  ' + pages.write_send_page(state))
         return
     settings = mailsettings.load()
-    if settings:
+    if settings.get('transport'):
         print('\nReview the letters here, then run "send" with your saved mail settings.\n  ' + pages.write_send_page(state))
         return
     print('\nSending costs nothing. Use the free mailbox you already have. Two ways:')
@@ -616,7 +616,7 @@ def do_inbox(state: State) -> None:
     if missing:
         print('\n' + inbound.MISSING_FOLDERS + ', '.join(missing))
     if report.get('filed'):
-        print('\nFiled ' + str(report['filed']) + ' messages into "' + str(report.get('parent') or mailsort.DEFAULT_PARENT) + '/" by status.')
+        print('\n' + mailsort.filed_line(report['filed'], report.get('parent')))
     for note in report.get('sort_notes') or ():
         print(note)
     if any(item['answer'] and item['answer'].get('to', True) for item in found):
@@ -626,26 +626,32 @@ def do_inbox(state: State) -> None:
 def do_sort(state: State, switch: str | None = '', folder: str = '') -> None:
     """Turn filing of broker mail on or off, and say where things stand."""
     profile = person.need_profile(state)
+    settings = mailsettings.load(profile)
     if switch is None:
-        now = mailsort.config()
-        print('\nBroker mail is filed by request status only if you turn this on. Right now it is ' + ('on, into "' + now['parent'] + '/".' if now['enabled'] else 'off.'))
+        now = mailsort.config(settings)
+        print('\nBroker mail is filed by request status only if you turn this on. Right now it is ' + ('on, into "' + now['parent'] + '".' if now['enabled'] else 'off.'))
         switch = {'y': 'on', 'n': 'off'}.get(prompts.ask('File broker mail into folders? (y/n, Enter to leave it as it is)').lower()[:1], '')
         if switch == 'on' and not folder:
-            named = prompts.ask('Parent folder', now['parent'])
-            folder = named
+            before = mailsort.kept(settings)['parent']
+            named = prompts.ask('Parent folder', before)
+            folder = '' if named == before else named
     parent = folder.strip() or None
     if switch in ('on', 'off') or parent:
         now = mailsort.save(profile, True if switch == 'on' else False if switch == 'off' else None, parent)
     else:
-        now = mailsort.config()
-    print('\nSorting broker mail is ' + ('on. The next "inbox" files recognized messages into "' + now['parent'] + '/" by status, including mail already read.' if now['enabled']
+        now = mailsort.config(settings)
+    print('\nSorting broker mail is ' + ('on. The next "inbox" files accepted broker answers into "' + now['parent'] + '" by status, including mail already read.' if now['enabled']
           else 'off. "inbox" only looks, and changes nothing in your mailbox.')
           + ('' if switch else ' Run "sort on" or "sort off" to change it.'))
+    saved = mailsort.kept(mailsettings.load(profile))
+    if parent and not now['enabled']:
+        print('Once it is on, mail is filed into "' + saved['parent'] + '".')
+    for key, (name, value) in mailsort.overrides().items():
+        if value != saved[key]:
+            print(name + ' decides this for now. What is saved is ' + (('on' if saved[key] else 'off') if key == 'enabled' else 'the folder "' + saved[key] + '"') + '.')
     if now['enabled']:
-        note = mailsort.oauth_note(str(mailsettings.load(profile).get('transport') or ''))
-        if note:
-            print(note)
-        print('IMAP needs no new password. Folders are named with the request state, such as "' + now['parent'] + '/done".')
+        print(mailsort.oauth_note(str(settings.get('transport') or '')) or 'IMAP needs no new password, but your mail server must offer the MOVE command. Without it, mail stays where it is.')
+        print('Folders are named after the request state, such as "acknowledged" or "done".')
 
 
 def do_telecom(state: State, text: str = '', phone: str | None = None, drop: bool = False) -> None:
@@ -1028,4 +1034,4 @@ def do_auto(state: State, limit: int, send: bool, read: bool) -> None:
     if done.get('replies'):
         print('\n' + '\n\n'.join(item['broker'] + ': ' + item['meaning'] for item in done['replies']))
     if done.get('filed'):
-        print('\nFiled ' + str(done['filed']) + ' messages into "' + str(done.get('sort_parent') or 'Data brokers') + '/" by status.')
+        print('\n' + mailsort.filed_line(done['filed'], done.get('sort_parent')))

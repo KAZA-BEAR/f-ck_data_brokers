@@ -30,30 +30,34 @@ def parent_name(value: object) -> str:
     return name
 
 
-def config(settings: MailSettings | None = None) -> dict[str, Any]:
-    """Whether sorting is on, and the parent folder. Environment values override the saved ones for this run."""
-    saved = {}
-    if settings is None:
-        try:
-            saved = mailsettings.load()
-        except errors.Oops:
-            saved = {}
-    else:
-        saved = settings
-    raw_sort = saved.get('sort')
-    stored = raw_sort if isinstance(raw_sort, dict) else {}
-    enabled = bool(stored.get('enabled'))
-    named_parent = stored.get('parent')
-    parent = named_parent if isinstance(named_parent, str) and named_parent else DEFAULT_PARENT
+def kept(settings: MailSettings) -> dict[str, Any]:
+    """The sort settings that were saved, whatever the environment says for this run."""
+    stored = settings.get('sort') or {}
+    return {'enabled': bool(stored.get('enabled')), 'parent': parent_name(stored.get('parent') or DEFAULT_PARENT)}
+
+
+def overrides() -> dict[str, tuple[str, Any]]:
+    """The settings the environment decides for this run, each with the variable that does."""
+    found: dict[str, tuple[str, Any]] = {}
     flag = os.environ.get('FDB_SORT', '').strip().lower()
     if flag in ('on', '1', 'true', 'yes'):
-        enabled = True
+        found['enabled'] = ('FDB_SORT', True)
     elif flag in ('off', '0', 'false', 'no'):
-        enabled = False
+        found['enabled'] = ('FDB_SORT', False)
     named = os.environ.get('FDB_SORT_FOLDER', '').strip()
     if named:
-        parent = parent_name(named)
-    return {'enabled': enabled, 'parent': parent_name(parent)}
+        found['parent'] = ('FDB_SORT_FOLDER', parent_name(named))
+    return found
+
+
+def config(settings: MailSettings | None = None) -> dict[str, Any]:
+    """Whether sorting is on, and the parent folder. Environment values override the saved ones for this run."""
+    if settings is None:
+        try:
+            settings = mailsettings.load()
+        except errors.Oops:
+            settings = {}
+    return dict(kept(settings), **{key: value for key, (_name, value) in overrides().items()})
 
 
 def write_needed(settings: MailSettings | None = None) -> bool:
@@ -62,11 +66,16 @@ def write_needed(settings: MailSettings | None = None) -> bool:
 
 
 def save(profile: Profile, enabled: bool | None = None, parent: str | None = None) -> dict[str, Any]:
-    """Keep the sort setting with the mailbox. A mailbox that was never set up still gets a place to store it."""
-    saved = dict(mailsettings.load(profile) or {'email': profile['email'], 'transport': 'smtp'})
-    current = config(saved)
-    saved['sort'] = {'enabled': current['enabled'] if enabled is None else bool(enabled),
-                     'parent': current['parent'] if parent is None else parent_name(parent)}
+    """Save the sort settings given and leave the others as they were saved. Returns what holds for this run."""
+    saved = dict(mailsettings.load(profile))
+    stored = dict(saved.get('sort') or {})
+    if enabled is not None:
+        stored['enabled'] = bool(enabled)
+    if parent is not None:
+        stored['parent'] = parent_name(parent)
+    saved['sort'] = stored
+    if set(saved) == {'sort'} and kept(saved) == kept({}):
+        saved = {}  # nothing but the defaults needs no file
     mailsettings.save(saved)
     return config(saved)
 
@@ -105,8 +114,12 @@ def status_keys() -> tuple[str, ...]:
 def status_line(settings: MailSettings | None = None) -> str:
     now = config(settings)
     if now['enabled']:
-        return 'on, into "' + now['parent'] + '/<status>" (run "sort off" to change it)'
+        return 'on, into "' + now['parent'] + '" by request status (run "sort off" to change it)'
     return 'off (run "sort on" to file broker mail by request status)'
+
+
+def filed_line(count: int, parent: object) -> str:
+    return 'Filed ' + str(count) + ' message' + 's' * (count != 1) + ' into "' + str(parent or DEFAULT_PARENT) + '" by status.'
 
 
 def oauth_note(transport: str) -> str:

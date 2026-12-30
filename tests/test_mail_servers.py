@@ -776,7 +776,7 @@ class ImapFolderTests(MailServerChecks):
 
     def test_folders_go_under_inbox_where_the_server_keeps_them_there(self):
         with ImapServer({'INBOX': [self.ack]}, delimiter='.', under='INBOX.', capabilities=('IMAP4REV1', 'MOVE', 'NAMESPACE')) as server:
-            self.assert_files_and_refiles(server, 'INBOX.Data brokers')
+            self.assertEqual(self.assert_files_and_refiles(server, 'INBOX.Data brokers')['parent'], 'INBOX.Data brokers')
 
     def test_folders_made_before_are_found_again_when_the_server_will_not_say_where(self):
         for refusal in (NO, BAD):
