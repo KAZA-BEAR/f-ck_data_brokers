@@ -1,0 +1,574 @@
+"""Mail servers that misbehave the way real ones do, for the sorting tests.
+
+The IMAP server speaks over a socket, so the real ``imaplib`` client in ``inbound`` drives it: a refusal is a ``NO``/``BAD``
+tagged response (``imaplib`` raises on ``BAD``), and a dropped connection is a closed socket (``imaplib`` raises ``abort``).
+The earlier hand-written stand-in returned tuples where ``imaplib`` raises and never failed on close, so whole classes of
+bug were invisible to it. The Gmail and Graph fakes keep their own mail and labels/folders, so a second run sees the result
+of the first, and either can refuse a call.
+"""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import imaplib
+import json
+import re
+import socket
+import threading
+from urllib.parse import parse_qs, urlsplit
+
+from fuck_data_brokers import clock
+
+
+# ---------------------------------------------------------------------------
+# A real IMAP server over a socket
+# ---------------------------------------------------------------------------
+
+DROP = 'DROP'  # close the socket: imaplib raises IMAP4.abort
+NO = 'NO'      # a tagged NO: imaplib returns it (login/select/create) or passes it on
+BAD = 'BAD'    # a tagged BAD: imaplib raises IMAP4.error
+
+
+class Message:
+    __slots__ = ('uid', 'raw', 'flags')
+
+    def __init__(self, uid: int, raw: bytes, flags=()):
+        self.uid = uid
+        self.raw = raw
+        self.flags = set(flags)
+
+
+class ImapServer:
+    """A minimal IMAP4 server for exactly the commands ``inbound`` sends, with fault injection per command."""
+
+    def __init__(self, folders, delimiter='/', validity=1, capabilities=('IMAP4REV1', 'MOVE', 'UIDPLUS'),
+                 junk=('Junk',), readonly_boxes=()):
+        self.delimiter = delimiter
+        self.validity = validity
+        self.capabilities = tuple(capabilities)
+        self.junk = set(junk)
+        self.readonly_boxes = set(readonly_boxes)
+        self.boxes: dict[str, list[Message]] = {}
+        self._next_uid = 100
+        for name, messages in folders.items():
+            self.boxes[name] = []
+            for raw in (messages.values() if isinstance(messages, dict) else messages):
+                self._add(name, raw)
+        self.faults: dict[str, object] = {}  # token -> action, or (action, nth-occurrence)
+        self._counts: dict[str, int] = {}
+        self.log: list[tuple[str, ...]] = []  # every client command, verb first
+        self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._sock.bind(('127.0.0.1', 0))
+        self._sock.listen(1)
+        self.port = self._sock.getsockname()[1]
+        self._thread = None
+        self._stop = False
+
+    # -- lifecycle ---------------------------------------------------------
+    def __enter__(self):
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *problem):
+        self._stop = True
+        try:
+            self._sock.close()
+        except OSError:
+            pass
+        if self._thread:
+            self._thread.join(timeout=5)
+        return False
+
+    def connect(self, host, ssl_context=None, port=None):
+        """A drop-in for inbound's ``connect`` param: a real imaplib client aimed at this server."""
+        return imaplib.IMAP4('127.0.0.1', self.port)
+
+    # -- store -------------------------------------------------------------
+    def _add(self, name: str, raw: bytes, uid: int | None = None) -> int:
+        if uid is None:
+            self._next_uid += 1
+            uid = self._next_uid
+        self.boxes.setdefault(name, []).append(Message(uid, raw))
+        return uid
+
+    def _find(self, uid: int):
+        for name, messages in self.boxes.items():
+            for message in messages:
+                if message.uid == uid:
+                    return name, message
+        return None, None
+
+    # -- faults ------------------------------------------------------------
+    def _action(self, token: str):
+        rule = self.faults.get(token)
+        if rule is None:
+            return None
+        self._counts[token] = self._counts.get(token, 0) + 1
+        if isinstance(rule, tuple):
+            action, nth = rule
+            return action if self._counts[token] == nth else None
+        return rule
+
+    # -- serving -----------------------------------------------------------
+    def _serve(self):
+        while not self._stop:
+            try:
+                conn, _ = self._sock.accept()
+            except OSError:
+                return
+            try:
+                self._session(conn)
+            except (OSError, BrokenConnection):
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+    def _session(self, conn):
+        conn.sendall(b'* OK mail-servers test IMAP ready\r\n')
+        self.selected = None
+        self.readonly = False
+        buf = b''
+        while not self._stop:
+            while b'\r\n' not in buf:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    return
+                buf += chunk
+            line, buf = buf.split(b'\r\n', 1)
+            self._handle(conn, line.decode('utf-8', 'replace'))
+
+    def _send(self, conn, text: str):
+        conn.sendall(text.encode('utf-8'))
+
+    def _handle(self, conn, line: str):
+        tag, _, rest = line.partition(' ')
+        verb, _, args_text = rest.partition(' ')
+        verb = verb.upper()
+        args = _tokenize(args_text)
+        token = verb
+        if verb == 'UID' and args:
+            token = args[0].upper()
+            self.log.append(('UID', token, *args[1:]))
+        else:
+            self.log.append((verb, *args))
+
+        action = self._action(token)
+        if action == DROP:
+            raise BrokenConnection()
+        if action in (NO, BAD):
+            self._send(conn, '%s %s %s refused by test\r\n' % (tag, action, verb))
+            return
+
+        handler = getattr(self, '_do_' + (token.lower() if verb == 'UID' else verb.lower()), None)
+        if verb == 'UID':
+            self._do_uid(conn, tag, args)
+        elif handler:
+            handler(conn, tag, args)
+        else:
+            self._send(conn, '%s BAD unknown command %s\r\n' % (tag, verb))
+
+    # -- commands ----------------------------------------------------------
+    def _do_capability(self, conn, tag, args):
+        self._send(conn, '* CAPABILITY ' + ' '.join(self.capabilities) + '\r\n')
+        self._send(conn, '%s OK CAPABILITY done\r\n' % tag)
+
+    def _do_login(self, conn, tag, args):
+        self._send(conn, '%s OK LOGIN done\r\n' % tag)
+
+    def _do_logout(self, conn, tag, args):
+        self._send(conn, '* BYE logging out\r\n')
+        self._send(conn, '%s OK LOGOUT done\r\n' % tag)
+
+    def _do_list(self, conn, tag, args):
+        for name in list(self.boxes):
+            flags = r'\HasNoChildren'
+            if name in self.junk:
+                flags += r' \Junk'
+            self._send(conn, '* LIST (%s) "%s" %s\r\n' % (flags, self.delimiter, _quote(name)))
+        self._send(conn, '%s OK LIST done\r\n' % tag)
+
+    def _select(self, conn, tag, args, readonly):
+        name = _unquote(args[0]) if args else 'INBOX'
+        if name not in self.boxes:
+            self._send(conn, '%s NO [NONEXISTENT] no such mailbox\r\n' % tag)
+            return
+        self.selected = name
+        self.readonly = readonly
+        self._send(conn, '* %d EXISTS\r\n' % len(self.boxes[name]))
+        self._send(conn, '* 0 RECENT\r\n')
+        if self.validity:
+            self._send(conn, '* OK [UIDVALIDITY %d] validity\r\n' % self.validity)
+        if readonly or name in self.readonly_boxes:
+            self._send(conn, '* OK [READ-ONLY] opened read-only\r\n')
+            self._send(conn, '%s OK [READ-ONLY] EXAMINE done\r\n' % tag)
+        else:
+            self._send(conn, '%s OK [READ-WRITE] SELECT done\r\n' % tag)
+
+    def _do_select(self, conn, tag, args):
+        self._select(conn, tag, args, readonly=False)
+
+    def _do_examine(self, conn, tag, args):
+        self._select(conn, tag, args, readonly=True)
+
+    def _do_create(self, conn, tag, args):
+        name = _unquote(args[0]) if args else ''
+        if name in self.boxes:
+            self._send(conn, '%s NO [ALREADYEXISTS] exists\r\n' % tag)
+            return
+        self.boxes[name] = []
+        self._send(conn, '%s OK CREATE done\r\n' % tag)
+
+    def _do_subscribe(self, conn, tag, args):
+        self._send(conn, '%s OK SUBSCRIBE done\r\n' % tag)
+
+    def _do_search(self, conn, tag, args):
+        messages = self.boxes.get(self.selected, [])
+        self._send(conn, '* SEARCH ' + ' '.join(str(i + 1) for i in range(len(messages))) + '\r\n')
+        self._send(conn, '%s OK SEARCH done\r\n' % tag)
+
+    def _fetch(self, conn, messages, att: str, by_uid: bool):
+        want_uid = by_uid or 'UID' in att.upper()
+        header_only = 'HEADER' in att.upper()
+        stamp = imaplib.Time2Internaldate(clock.now())
+        for seq, message in messages:
+            if header_only:
+                head = re.split(b'\r?\n\r?\n', message.raw, maxsplit=1)[0] + b'\r\n\r\n'
+                lead = ('UID %d ' % message.uid) if want_uid else ''
+                meta = '* %d FETCH (%sINTERNALDATE %s BODY[HEADER.FIELDS (FROM SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)] {%d}' % (
+                    seq, lead, stamp, len(head))
+                conn.sendall(meta.encode() + b'\r\n' + head + b')\r\n')
+            else:
+                lead = ('UID %d ' % message.uid) if want_uid else ''
+                meta = '* %d FETCH (%sBODY[] {%d}' % (seq, lead, len(message.raw))
+                conn.sendall(meta.encode() + b'\r\n' + message.raw + b')\r\n')
+
+    def _selected_set(self, spec: str):
+        messages = self.boxes.get(self.selected, [])
+        chosen = []
+        for part in spec.replace(' ', ',').split(','):
+            if part.isdigit():
+                index = int(part) - 1
+                if 0 <= index < len(messages):
+                    chosen.append((int(part), messages[index]))
+        return chosen
+
+    def _do_fetch(self, conn, tag, args):
+        spec = args[0] if args else ''
+        att = ' '.join(args[1:])
+        self._fetch(conn, self._selected_set(spec), att, by_uid=False)
+        self._send(conn, '%s OK FETCH done\r\n' % tag)
+
+    def _do_uid(self, conn, tag, args):
+        sub = args[0].upper()
+        rest = args[1:]
+        if sub == 'MOVE':
+            uid = int(rest[0])
+            dest = _unquote(rest[1])
+            name, message = self._find(uid)
+            if message is None or dest not in self.boxes:
+                self._send(conn, '%s NO cannot move\r\n' % tag)
+                return
+            self.boxes[name].remove(message)
+            self._add(dest, message.raw)
+            self._send(conn, '%s OK [COPYUID %d %d %d] MOVE done\r\n' % (tag, self.validity, uid, self._next_uid))
+            return
+        if sub == 'COPY':
+            uid = int(rest[0])
+            dest = _unquote(rest[1])
+            name, message = self._find(uid)
+            if message is None or dest not in self.boxes:
+                self._send(conn, '%s NO cannot copy\r\n' % tag)
+                return
+            self._add(dest, message.raw)
+            self._send(conn, '%s OK COPY done\r\n' % tag)
+            return
+        if sub == 'STORE':
+            uid = int(rest[0])
+            _name, message = self._find(uid)
+            if message is not None and 'DELETED' in ' '.join(rest).upper():
+                message.flags.add('\\Deleted')
+            self._send(conn, '%s OK STORE done\r\n' % tag)
+            return
+        if sub == 'EXPUNGE':
+            uid = int(rest[0]) if rest and rest[0].isdigit() else None
+            for name, messages in self.boxes.items():
+                for message in list(messages):
+                    if '\\Deleted' in message.flags and (uid is None or message.uid == uid):
+                        messages.remove(message)
+            self._send(conn, '%s OK EXPUNGE done\r\n' % tag)
+            return
+        if sub == 'FETCH':
+            spec = rest[0]
+            att = ' '.join(rest[1:])
+            messages = self.boxes.get(self.selected, [])
+            chosen = [(i + 1, m) for i, m in enumerate(messages) if str(m.uid) in spec.split(',')]
+            self._fetch(conn, chosen, att, by_uid=True)
+            self._send(conn, '%s OK UID FETCH done\r\n' % tag)
+            return
+        self._send(conn, '%s BAD unknown UID command\r\n' % tag)
+
+    # -- inspection --------------------------------------------------------
+    def fingerprints(self) -> dict[str, list[str]]:
+        """Each message's body digest to the folders it is in, so a test can assert it exists once and unchanged."""
+        where: dict[str, list[str]] = {}
+        for name, messages in self.boxes.items():
+            for message in messages:
+                where.setdefault(hashlib.sha256(message.raw).hexdigest(), []).append(name)
+        return where
+
+    def never_destructive(self) -> bool:
+        """Sorting must file with MOVE only: it must never copy, flag deleted or expunge."""
+        return not any(entry[:1] in (('COPY',), ('STORE',), ('EXPUNGE',)) or entry[:2] == ('UID', 'COPY')
+                       or entry[:2] == ('UID', 'STORE') or entry[:2] == ('UID', 'EXPUNGE') for entry in self.log)
+
+    def writes(self) -> list[tuple[str, ...]]:
+        """The commands that change the mailbox, so a sort-off run can be shown to send none."""
+        change = {'CREATE', 'SUBSCRIBE', 'DELETE', 'RENAME', 'APPEND', 'STORE', 'EXPUNGE', 'SELECT'}
+        out = []
+        for entry in self.log:
+            if entry[0] == 'UID' and entry[1] in ('MOVE', 'COPY', 'STORE', 'EXPUNGE'):
+                out.append(entry[:2])
+            elif entry[0] in change and entry[0] != 'SELECT':
+                out.append(entry[:1])
+        return out
+
+    def verbs(self) -> list[str]:
+        return [entry[1] if entry[0] == 'UID' else entry[0] for entry in self.log]
+
+    def body_fetches(self) -> int:
+        """Full-message downloads (``BODY[]``), as opposed to the header-only fetch the matching uses."""
+        return sum(1 for entry in self.log if entry[0] == 'FETCH' and any('[]' in part for part in entry[1:])
+                   and not any('HEADER' in part for part in entry[1:]))
+
+
+class BrokenConnection(Exception):
+    """Raised inside the server thread to drop the socket."""
+
+
+def _tokenize(text: str) -> list[str]:
+    """Split a command's arguments, keeping quoted strings and parenthesised groups whole."""
+    out, depth, current, in_quote = [], 0, [], False
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if in_quote:
+            current.append(ch)
+            if ch == '\\' and i + 1 < len(text):
+                current.append(text[i + 1])
+                i += 2
+                continue
+            if ch == '"':
+                in_quote = False
+            i += 1
+            continue
+        if ch == '"':
+            in_quote = True
+            current.append(ch)
+        elif ch == '(':
+            depth += 1
+            current.append(ch)
+        elif ch == ')':
+            depth -= 1
+            current.append(ch)
+        elif ch == ' ' and depth == 0:
+            if current:
+                out.append(''.join(current))
+                current = []
+        else:
+            current.append(ch)
+        i += 1
+    if current:
+        out.append(''.join(current))
+    return out
+
+
+def _quote(name: str) -> str:
+    if re.search(r'[ "\\]', name):
+        return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
+    return name
+
+
+def _unquote(token: str) -> str:
+    token = token.strip()
+    if len(token) >= 2 and token[0] == '"' and token[-1] == '"':
+        return token[1:-1].replace('\\"', '"').replace('\\\\', '\\')
+    return token
+
+
+# ---------------------------------------------------------------------------
+# Gmail and Graph fakes that remember their mail
+# ---------------------------------------------------------------------------
+
+class GmailFake:
+    """A stateful Gmail API: messages keep their labels between runs, and any call can be made to fail."""
+
+    host = 'gmail.googleapis.com'
+
+    def __init__(self, address='avery@example.com'):
+        self.address = address
+        self.messages: dict[str, dict] = {}
+        self.labels: dict[str, str] = {'INBOX': 'INBOX', 'SPAM': 'SPAM'}
+        self._label_seq = 0
+        self.faults: dict[str, object] = {}  # path-substring -> Exception or (Exception, nth)
+        self._counts: dict[str, int] = {}
+        self.calls: list[str] = []
+
+    def add(self, ident, sender, subject, body, message_id, labels=('INBOX',), when=1780000000):
+        raw = ('From: %s\r\nSubject: %s\r\nMessage-ID: %s\r\n\r\n%s' % (sender, subject, message_id, body)).encode()
+        self.messages[ident] = {'id': ident, 'from': sender, 'subject': subject, 'message_id': message_id,
+                                'raw': raw, 'labelIds': set(labels), 'internalDate': str(when * 1000)}
+        return ident
+
+    def label_id(self, name):
+        if name not in self.labels:
+            self._label_seq += 1
+            self.labels[name] = 'Label_%d' % self._label_seq
+        return self.labels[name]
+
+    def _maybe_fail(self, path):
+        for needle, rule in self.faults.items():
+            if needle in path:
+                self._counts[needle] = self._counts.get(needle, 0) + 1
+                nth = None
+                exc = rule
+                if isinstance(rule, tuple):
+                    exc, nth = rule
+                if nth is None or self._counts[needle] == nth:
+                    raise exc
+
+    def request(self, host, path, headers, body=None, expect=(200,), raw=False, limit=0):
+        self.calls.append(path)
+        self._maybe_fail(path)
+        split = urlsplit(path)
+        query = parse_qs(split.query)
+        if split.path.endswith('/profile'):
+            return {'emailAddress': self.address}
+        if split.path.endswith('/messages') and body is None:
+            label = query.get('labelIds', [''])[0]
+            ids = [{'id': ident} for ident, m in self.messages.items() if label in m['labelIds']]
+            return {'messages': ids}
+        if split.path.endswith('/labels') and body is None:
+            return {'labels': [{'id': ident, 'name': name} for name, ident in self.labels.items()]}
+        if split.path.endswith('/labels') and body is not None:
+            name = json.loads(body)['name']
+            return {'id': self.label_id(name), 'name': name}
+        if split.path.endswith('/modify') and body is not None:
+            ident = split.path.split('/messages/')[1].split('/')[0]
+            change = json.loads(body)
+            labels = self.messages[ident]['labelIds']
+            labels.difference_update(change.get('removeLabelIds', []))
+            labels.update(change.get('addLabelIds', []))
+            return {'id': ident}
+        if '/messages/' in split.path:
+            ident = split.path.split('/messages/')[1].split('/')[0].split('?')[0]
+            message = self.messages[ident]
+            fmt = query.get('format', [''])[0]
+            if fmt == 'raw':
+                return {'raw': base64.urlsafe_b64encode(message['raw']).decode().rstrip('=')}
+            if fmt == 'minimal':
+                return {'labelIds': sorted(message['labelIds'])}
+            headers_out = [{'name': 'From', 'value': message['from']}, {'name': 'Subject', 'value': message['subject']},
+                           {'name': 'Message-ID', 'value': message['message_id']}]
+            return {'payload': {'headers': headers_out}, 'internalDate': message['internalDate']}
+        raise AssertionError('unexpected Gmail path ' + path)
+
+    def fingerprints(self) -> dict[str, set[str]]:
+        where: dict[str, set[str]] = {}
+        names = {ident: name for name, ident in self.labels.items()}
+        for message in self.messages.values():
+            where[message['message_id']] = {names.get(label, label) for label in message['labelIds']}
+        return where
+
+
+class GraphFake:
+    """A stateful Microsoft Graph: messages keep their folder between runs, ids change on move, and calls can fail."""
+
+    host = 'graph.microsoft.com'
+
+    def __init__(self, address='avery@example.com'):
+        self.address = address
+        self.messages: dict[str, dict] = {}
+        self.folders: dict[str, dict] = {'inbox': {'id': 'inbox', 'name': 'Inbox', 'parent': None},
+                                         'junkemail': {'id': 'junkemail', 'name': 'Junk Email', 'parent': None}}
+        self._seq = 0
+        self.faults: dict[str, object] = {}
+        self._counts: dict[str, int] = {}
+        self.calls: list[str] = []
+
+    def add(self, ident, sender, subject, body, message_id, folder='inbox', when='2099-01-01T00:00:00Z'):
+        raw = ('From: %s\r\nMessage-ID: %s\r\nSubject: %s\r\n\r\n%s' % (sender, message_id, subject, body)).encode()
+        self.messages[ident] = {'id': ident, 'from': sender, 'subject': subject, 'message_id': message_id,
+                                'raw': raw, 'folder': folder, 'received': when}
+        return ident
+
+    def _maybe_fail(self, path):
+        for needle, rule in self.faults.items():
+            if needle in path:
+                self._counts[needle] = self._counts.get(needle, 0) + 1
+                nth, exc = None, rule
+                if isinstance(rule, tuple):
+                    exc, nth = rule
+                if nth is None or self._counts[needle] == nth:
+                    raise exc
+
+    def _meta(self, message):
+        return {'from': {'emailAddress': {'address': message['from']}}, 'subject': message['subject'],
+                'id': message['id'], 'internetMessageId': message['message_id'], 'receivedDateTime': message['received']}
+
+    def request(self, host, path, headers, body=None, expect=(200,), raw=False, limit=0):
+        self.calls.append(path)
+        self._maybe_fail(path)
+        split = urlsplit(path)
+        p, query = split.path, parse_qs(split.query)
+        if p.startswith('/v1.0/me') and p.count('/') == 2:
+            return {'mail': self.address}
+        if '/mailFolders/' in p and p.endswith('/messages'):
+            folder = p.split('/mailFolders/')[1].split('/messages')[0]
+            value = [self._meta(m) for m in self.messages.values() if m['folder'] == folder]
+            return {'value': value}
+        if p.endswith('/$value'):
+            ident = p.split('/messages/')[1].split('/$value')[0]
+            return self.messages[ident]['raw']
+        if p.endswith('/childFolders') and body is None:
+            parent = p.split('/mailFolders/')[1].split('/childFolders')[0]
+            value = [{'id': f['id'], 'displayName': f['name']} for f in self.folders.values() if f['parent'] == parent]
+            return {'value': value}
+        if p.endswith('/childFolders') and body is not None:
+            parent = p.split('/mailFolders/')[1].split('/childFolders')[0]
+            return self._make_folder(json.loads(body)['displayName'], parent)
+        if p == '/v1.0/me/mailFolders' and body is None:
+            name = query.get('$filter', [''])[0]
+            value = [{'id': f['id'], 'displayName': f['name']} for f in self.folders.values()
+                     if f['parent'] is None and ("'" + f['name'].lower() + "'") in name.lower()]
+            return {'value': value}
+        if p == '/v1.0/me/mailFolders' and body is not None:
+            return self._make_folder(json.loads(body)['displayName'], None)
+        if '/messages/' in p and p.endswith('/move') and body is not None:
+            ident = p.split('/messages/')[1].split('/move')[0]
+            dest = json.loads(body)['destinationId']
+            message = self.messages.pop(ident)
+            self._seq += 1
+            message['id'] = 'moved_%d' % self._seq
+            message['folder'] = dest
+            self.messages[message['id']] = message
+            return {'id': message['id']}
+        if '/messages/' in p and '$select=parentFolderId' in split.query:
+            ident = p.split('/messages/')[1]
+            return {'parentFolderId': self.messages[ident]['folder']}
+        raise AssertionError('unexpected Graph path ' + path)
+
+    def _make_folder(self, name, parent):
+        self._seq += 1
+        ident = 'folder_%d' % self._seq
+        self.folders[ident] = {'id': ident, 'name': name, 'parent': parent}
+        return {'id': ident, 'displayName': name}
+
+    def fingerprints(self) -> dict[str, str]:
+        names = {ident: f['name'] for ident, f in self.folders.items()}
+        return {m['message_id']: names.get(m['folder'], m['folder']) for m in self.messages.values()}
