@@ -44,10 +44,13 @@ class McpTests(FdbCase):
         self.assertFalse(failed)
         failed, _ = call('fdb_add_broker', name='Example Broker', email='privacy@broker.example.com')
         self.assertFalse(failed)
+        send_page = Path(self.folder.name) / 'outbox' / 'send.html'
+        self.assertFalse(send_page.exists())
         failed, text = call('fdb_write_letters')
         letters = json.loads(text)
         self.assertEqual(letters['written'], 1)
-        self.assertTrue(Path(letters['send_page']).exists())
+        self.assertTrue(letters['send_page'].endswith('send.html'))
+        self.assertTrue(send_page.exists())
         ref = letters['letters'][0]['ref']
         self.assertEqual(json.loads(call('fdb_mark_sent', refs='all')[1])['marked_sent'], [ref])
         failed, text = call('fdb_read_reply', ref=ref, text='We are unable to process your request.')
@@ -55,6 +58,19 @@ class McpTests(FdbCase):
         self.assertEqual(json.loads(text)['kind'], 'refused')
         self.assertEqual(json.loads(call('fdb_status')[1])['requests'], 1)
         self.assertTrue(call('fdb_read_reply', ref='req-nope', text='x')[0])
+
+    def test_letters_and_forms_get_the_broker_list_when_there_is_none_yet(self):
+        self.person('california')
+        listed = {'ca-9001': {'name': 'Example Broker 1', 'email': 'privacy@broker-one.example.com', 'rights_url': '', 'website': '', 'source': 'ca'}}
+        for tool in ('fdb_write_letters', 'fdb_forms'):
+            self.state.update(brokers={}, requests={})
+            storage.save(self.state)
+            with self.subTest(tool=tool), mock.patch.object(mcp_server.roster, 'load_brokers', side_effect=lambda state: state['brokers'].update(json.loads(json.dumps(listed)))) as load:
+                answer = mcp_server.answer_to({'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': tool, 'arguments': {}}})
+                self.assertFalse(answer['result'].get('isError'), answer)
+                load.assert_called_once()
+                if tool == 'fdb_write_letters':
+                    self.assertEqual(json.loads(answer['result']['content'][0]['text'])['written'], 1)
 
     def test_an_ai_can_read_the_mailbox_over_mcp_only_with_the_persons_app_password(self):
         def call(tool, **args):
@@ -85,7 +101,8 @@ class McpTests(FdbCase):
         self.assertEqual(looked, [None], 'the password comes from the environment, never from the AI')
         self.assertEqual(result['new_replies'], 2)
         self.assertEqual([item['kind'] for item in result['replies']], ['wants_id', 'stranger'])
-        self.assertTrue(Path(result['send_page']).exists(), 'an answer was written, so the send page is offered')
+        self.assertTrue(result['send_page'].endswith('send.html'))
+        self.assertTrue((Path(self.folder.name) / 'outbox' / 'send.html').exists(), 'an answer was written, so the send page is offered')
         self.assertIn('not sent', result['next'])
         self.assertEqual(storage.load()['read'], ['<one@example.com>'], 'what was read is remembered, so nothing is read twice')
         self.assertNotIn('app-password-for-test', json.dumps(storage.load()))
