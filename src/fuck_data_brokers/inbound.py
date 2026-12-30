@@ -920,8 +920,8 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                         settle(memory)
                         for provider_id, item, key, inside in filing:
                             leaf = mailsort.status_folder(state, item) if mailsort.to_file(item, inside) else ''
-                            if not leaf:
-                                continue
+                            if not leaf or inside and client.in_place(provider_id, sorting['parent'], leaf):
+                                continue  # already where it belongs, as the listing of that folder showed
                             try:
                                 filed += bool(client.file(provider_id, sorting['parent'], leaf))
                             except Exception as problem:

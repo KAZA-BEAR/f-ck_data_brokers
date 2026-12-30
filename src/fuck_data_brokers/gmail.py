@@ -98,6 +98,7 @@ class Gmail:
         self.headers = {'Authorization': 'Bearer ' + token}
         self.address: str | None = mailapi.request(self.host, self.base + '/profile', self.headers).get('emailAddress')
         self.labels: dict[str, str] | None = None
+        self.listed_under: dict[str, set[str]] = {}  # status labels each message was listed under, by its id
         self.moved_to = ''  # the id the last message filed has now, which Gmail keeps
 
     def send(self, message: EmailMessage) -> None:
@@ -147,6 +148,7 @@ class Gmail:
     def filed_messages(self, since: float) -> Iterator[MailItem]:
         """Mail under the status labels, listed apart so that a fault here costs none of the replies read from the inbox."""
         metadata = urlencode({'format': 'metadata', 'metadataHeaders': ['From', 'Subject', 'Message-ID', 'In-Reply-To', 'References']}, doseq=True)
+        self.listed_under = {}
         for label in self.sort_labels():
             query = {'labelIds': label, 'q': 'after:' + str(max(0, int(since))), 'maxResults': 100}
             visited = set()
@@ -157,6 +159,7 @@ class Gmail:
                     head = mailapi.request(self.host, path + '?' + metadata, self.headers)
                     fields = {entry['name'].lower(): entry['value'] for entry in head['payload']['headers']}
                     thread = ' '.join(entry['value'] for entry in head['payload']['headers'] if entry['name'].lower() in ('in-reply-to', 'references'))
+                    self.listed_under.setdefault(item['id'], set()).add(label)
                     yield (fields.get('from'), fields.get('subject'), fields.get('message-id'), int(head['internalDate']) / 1000, thread,
                            lambda path=path: self.download(path), item['id'])
                 token = page.get('nextPageToken')
@@ -166,6 +169,12 @@ class Gmail:
                     raise errors.Oops('Gmail repeated a page of mail.')
                 visited.add(token)
                 query['pageToken'] = token
+
+    def in_place(self, message_id: str, parent: str, leaf: str) -> bool:
+        """Whether the message already carries this status label and no other, as its own listing showed."""
+        known = {ident: name for name, ident in (self.labels or {}).items()}
+        leaves = {known.get(ident, '').rsplit('/', 1)[-1].casefold() for ident in self.listed_under.get(message_id, ())}
+        return leaves == {leaf}
 
     def listed_labels(self) -> dict[str, str]:
         if self.labels is not None:

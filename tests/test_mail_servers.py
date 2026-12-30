@@ -972,3 +972,50 @@ class ImapFolderTests(MailServerChecks):
             self.assertEqual(len(report['sort_notes']), 1, report['sort_notes'])
             self.assertIn('subfolders', report['sort_notes'][0])
             self.assertEqual(server.writes(), [])
+
+
+class AlreadyInPlaceTests(CloudFilingTests):
+    """On Gmail and Graph a run that has nothing to move makes no call about any single message."""
+
+    def filing_calls(self, fake):
+        return [path for path in fake.calls if 'format=minimal' in path or 'parentFolderId' in path or path.endswith(('/modify', '/move'))]
+
+    def test_a_second_run_with_nothing_to_move_checks_no_single_message(self):
+        for make in (GmailFake, GraphFake):
+            with self.subTest(provider=make.__name__):
+                self.state.pop('read', None)
+                self.state.pop('sort_seen', None)
+                self.request['state'] = 'sent'
+                fake = make()
+                for n in range(3):
+                    fake.add('m%d' % n, self.sender, self.subject, DONE, '<%d>' % n)
+                self.assertEqual(self.run_inbox(fake)['filed'], 3)
+                self.run_inbox(fake)
+                self.assertEqual((self.filing_calls(fake), self.kinds), ([], []))
+
+    def test_a_message_whose_request_moved_on_still_moves(self):
+        for make in (GmailFake, GraphFake):
+            with self.subTest(provider=make.__name__):
+                self.state.pop('read', None)
+                self.state.pop('sort_seen', None)
+                self.request['state'] = 'sent'
+                fake = make()
+                fake.add('one', self.sender, self.subject, ACK, '<one>')
+                fake.add('two', self.sender, self.subject, ACK, '<two>')
+                self.assertEqual(self.run_inbox(fake)['filed'], 2)
+                self.request['state'] = 'done'
+                self.assertEqual(self.run_inbox(fake)['filed'], 2)
+                for ident in ('<one>', '<two>'):
+                    self.assertEqual(set(fake.fingerprints()[ident]) if make is GmailFake else {fake.fingerprints()[ident]}, {'Data brokers/done'} if make is GmailFake else {'done'})
+                self.run_inbox(fake)
+                self.assertEqual(self.filing_calls(fake), [])
+
+    def test_a_gmail_message_under_two_status_labels_ends_up_under_one(self):
+        fake = GmailFake()
+        fake.add('one', self.sender, self.subject, ACK, '<one>')
+        self.assertEqual(self.run_inbox(fake)['filed'], 1)
+        fake.messages['one']['labelIds'].add(fake.label_id('Data brokers/done'))
+        self.assertEqual(self.run_inbox(fake)['filed'], 1)
+        self.assertEqual(fake.fingerprints()['<one>'], {'Data brokers/acknowledged'})
+        self.run_inbox(fake)
+        self.assertEqual(self.filing_calls(fake), [])

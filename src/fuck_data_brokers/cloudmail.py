@@ -108,6 +108,7 @@ class Graph:
         self.address: str | None = me.get('mail') or me.get('userPrincipalName')
         self.folders_by_name: dict[str, str] = {}
         self.moved_to = ''  # the id the last message filed has now: Graph gives a moved message a new one
+        self.listed_under: dict[str, set[str]] = {}  # status folders each message was listed in, by its id
 
     def send(self, message: EmailMessage) -> None:
         data = base64.b64encode(message.as_bytes(policy=email.policy.SMTP))
@@ -124,8 +125,16 @@ class Graph:
     def filed_messages(self, since: float) -> Iterator[MailItem]:
         """Mail in the status folders, listed apart so that a fault here costs none of the replies read from the inbox."""
         query = graph_query(since)
+        self.listed_under = {}
         for folder in self.sort_folders():
-            yield from self.folder_messages(folder, query)
+            for item in self.folder_messages(folder, query):
+                self.listed_under.setdefault(item[6], set()).add(folder)
+                yield item
+
+    def in_place(self, message_id: str, parent: str, leaf: str) -> bool:
+        """Whether the message already sits in this status folder, as its own listing showed."""
+        folders = self.listed_under.get(message_id, set())
+        return len(folders) == 1 and next(iter(folders)) in self.sort_paths.get(leaf, ())
 
     def folder_messages(self, folder: str, query: str) -> Iterator[MailItem]:
         path = folder + '?' + query
@@ -208,10 +217,13 @@ class Graph:
         if not parent:
             return []
         wanted, found = set(mailsort.status_keys()), []
+        self.sort_paths: dict[str, set[str]] = {}
         for shown, ident in self.listed(parent):
             if shown.casefold() in wanted:
                 self.folders_by_name[parent + '/' + shown.casefold()] = ident
-                found.append('/v1.0/me/mailFolders/' + mailapi.message_id(ident) + '/messages')
+                path = '/v1.0/me/mailFolders/' + mailapi.message_id(ident) + '/messages'
+                self.sort_paths.setdefault(shown.casefold(), set()).add(path)
+                found.append(path)
         return found
 
     def file(self, message_id: str, parent: str, leaf: str) -> bool:
