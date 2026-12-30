@@ -497,12 +497,131 @@ class WaitingAnswerTests(MailServerChecks):
         self.assertEqual(self.run_inbox(), 2)
         self.assertCountEqual(self.server.contents('Data brokers/refused'), [first, second])
 
+    def test_a_refusal_after_the_final_notice_is_sent_stays_in_the_inbox(self):
+        # Walk the real path to a sent final notice, then a further refusal: the tool writes nothing and the next move
+        # (a complaint) is yours, so it is left in the inbox rather than filed.
+        for ident in ('<first@x>', '<second@x>'):
+            self.refuse(ident)
+            self.run_inbox()
+            records.clear_mail(self.state, lambda item: True)
+        self.run_inbox()
+        self.assertIn('final_notice', self.state['requests'][self.request['ref']]['answers'])
+        third = self.refuse('<third@x>')
+        self.assertEqual(self.run_inbox(), 0, 'no answer is written, so nothing new is filed')
+        self.assertEqual([item['label'] for item in self.state['mail']], [])
+        self.assertIn(third, self.server.contents('INBOX'))
+        self.assertEqual(self.run_inbox(), 0, 'it keeps sitting there on later runs')
+        self.assertIn(third, self.server.contents('INBOX'))
+
     def test_mail_waiting_for_another_request_holds_nothing_back(self):
         other = tracker.prepare(self.state, 1)[0]
         tracker.mark_sent(self.state, [other['ref']])
         records.queue(self.state, self.state['profile'], self.state['brokers'][other['broker']], other['ref'], 'reminder', 'A reminder', 'Please answer.')
         self.server._add('INBOX', raw_mail(self.sender, 'Re: ' + self.request['ref'], ACK, '<ack@x>'))
         self.assertEqual(self.run_inbox(), 1)
+
+
+class LeftInTheInboxTests(MailServerChecks):
+    """A bounce, and a refusal the tool cannot answer, leave the next move to the person, so sorting keeps them where
+    they are instead of filing them out of sight."""
+
+    def start(self, place='california'):
+        self.request = self.sent_request(place)
+        self.sender = self.state['brokers'][self.request['broker']]['email']
+        self.enable()
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        self.server = ImapServer({'INBOX': []}).__enter__()
+        self.addCleanup(self.server.__exit__)
+
+    def refuse(self, ident):
+        raw = raw_mail(self.sender, 'Re: ' + self.request['ref'], 'We cannot process your request.', ident)
+        self.server._add('INBOX', raw)
+        return raw
+
+    def run_inbox(self):
+        report = {}
+        inbound.inbox(self.state, 'app-password-for-test', self.server.connect, report=report)
+        self.assertTrue(self.server.never_destructive(), self.server.log)
+        return report['filed']
+
+    def test_a_bounce_with_no_form_stays_in_the_inbox(self):
+        self.start()
+        body = ('Your message to ' + self.sender + ' could not be delivered. The address was not found. '
+                'Request ' + self.request['ref'] + '.')
+        bounce = raw_mail('mailer-daemon@example.com', 'Undelivered Mail Returned to Sender', body, '<bnc@x>',
+                          {'Authentication-Results': 'mx.example.com; dmarc=pass header.from=example.com'})
+        self.server._add('INBOX', bounce)
+        self.assertEqual(self.run_inbox(), 0)
+        self.assertEqual(self.server.contents('INBOX'), [bounce])
+        self.assertNotIn('Data brokers/bounced', self.server.boxes)
+        self.assertEqual(self.run_inbox(), 0, 'and it keeps sitting there on later runs')
+        self.assertEqual(self.server.contents('INBOX'), [bounce])
+
+    def test_a_refusal_that_starts_the_complaint_clock_stays_after_the_answer_is_sent(self):
+        self.start('netherlands')  # nl_gdpr is in laws.ROUTE_WITH_REFUSAL
+        refusal = self.refuse('<r1@x>')
+        self.assertEqual(self.run_inbox(), 0)
+        self.assertEqual([item['label'] for item in self.state['mail']], ['answer-refused'])
+        records.clear_mail(self.state, lambda item: True)
+        self.assertEqual(self.run_inbox(), 0, 'it stays even once the answer has gone out')
+        self.assertEqual(self.server.contents('INBOX'), [refusal])
+
+    def test_a_second_refusal_with_no_complaint_route_stays_in_the_inbox(self):
+        self.start('nepal')  # a place laws.REGULATOR has no route for
+        self.refuse('<r1@x>')
+        self.assertEqual(self.run_inbox(), 0)
+        records.clear_mail(self.state, lambda item: True)
+        self.assertEqual(self.run_inbox(), 1, 'the first refusal is answered and filed')
+        second = self.refuse('<r2@x>')
+        self.run_inbox()
+        self.assertEqual(self.server.contents('INBOX'), [second])
+        self.assertEqual(self.run_inbox(), 0, 'nothing new moves on later runs')
+        self.assertEqual(self.server.contents('INBOX'), [second])
+
+    def test_a_refusal_read_before_sorting_was_on_is_left_in_place(self):
+        self.start('nepal')
+        request = self.state['requests'][self.request['ref']]
+        request.update(state='refused', answers=['refused'])
+        self.state['read'] = ['<old@x>']
+        refusal = self.refuse('<old@x>')
+        self.assertEqual(self.run_inbox(), 0)
+        self.assertEqual(self.server.contents('INBOX'), [refusal])
+
+    def read_before_sorting(self, place, steps):
+        self.start(place)
+        self.enable_later = True
+        mailsettings.save({'email': 'avery@example.com', 'transport': 'smtp', 'sort': {'enabled': False}})
+        for ident in steps:
+            self.refuse(ident)
+            self.run_inbox()
+            records.clear_mail(self.state, lambda item: True) if self.state.get('mail') else None
+        mailsettings.save({'email': 'avery@example.com', 'transport': 'smtp', 'sort': {'enabled': True, 'parent': 'Data brokers'}})
+
+    def test_a_refusal_after_the_final_notice_read_before_sorting_stays_in_place(self):
+        self.read_before_sorting('california', ('<r1@x>', '<r2@x>', '<r3@x>'))
+        self.assertIn('final_notice', self.state['requests'][self.request['ref']]['answers'])
+        # Which of the three is the one left to you cannot be told apart now, so all stay.
+        self.assertEqual(self.run_inbox(), 0)
+        self.assertEqual(len(self.server.boxes['INBOX']), 3)
+        self.assertEqual(self.run_inbox(), 0)
+
+    def test_a_refusal_that_starts_the_complaint_clock_read_before_sorting_stays_in_place(self):
+        self.read_before_sorting('netherlands', ('<r1@x>',))
+        self.assertEqual(self.run_inbox(), 0)
+        self.assertEqual(len(self.server.boxes['INBOX']), 1)
+
+    def test_a_bounce_read_before_sorting_stays_in_place(self):
+        self.start()
+        body = 'Your message to ' + self.sender + ' could not be delivered. The address was not found. Request ' + self.request['ref'] + '.'
+        bounce = raw_mail('mailer-daemon@example.com', 'Undelivered Mail Returned to Sender', body, '<bnc@x>',
+                          {'Authentication-Results': 'mx.example.com; dmarc=pass header.from=example.com'})
+        self.server._add('INBOX', bounce)
+        mailsettings.save({'email': 'avery@example.com', 'transport': 'smtp', 'sort': {'enabled': False}})
+        found = inbound.inbox(self.state, 'app-password-for-test', self.server.connect)
+        self.assertEqual([item['kind'] for item in found], ['bounced'])
+        mailsettings.save({'email': 'avery@example.com', 'transport': 'smtp', 'sort': {'enabled': True, 'parent': 'Data brokers'}})
+        self.assertEqual(self.run_inbox(), 0)
+        self.assertEqual(self.server.contents('INBOX'), [bounce])
 
 
 class GmailServerTests(MailServerChecks):

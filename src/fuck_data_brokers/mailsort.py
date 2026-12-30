@@ -15,9 +15,11 @@ from .shapes import MailSettings, Profile, State
 
 DEFAULT_PARENT = 'Data brokers'
 LEAF = re.compile(r'^[a-z][a-z0-9_]{0,39}$')
-# Listed for the person, or still waiting on them. Sorting never moves these out of the inbox or spam.
+# Listed for the person, or still waiting on them. Sorting never moves these out of the inbox or spam. A bounce leaves
+# the next move to the person (find another address), and so does a refusal the tool could not answer: those are marked
+# "leave" when read, and may_file keeps them where they are too.
 STAY = ('unconfirmed', 'stranger', 'unreadable', 'unclear', 'delayed',
-        'click_link', 'use_form', 'wants_id', 'wants_details', 'moved')
+        'click_link', 'use_form', 'wants_id', 'wants_details', 'moved', 'bounced')
 # Request states that still need the person, even if an earlier accepted reply could otherwise be filed.
 STAY_STATES = ('draft', 'form', 'id_wall', 'form_blocked', 'form_followup')
 
@@ -82,7 +84,7 @@ def save(profile: Profile, enabled: bool | None = None, parent: str | None = Non
 
 def may_file(item: dict[str, Any]) -> bool:
     """Whether this message was accepted as an answer and does not still need the person."""
-    return bool(item.get('ref')) and item.get('kind') not in STAY
+    return bool(item.get('ref')) and item.get('kind') not in STAY and not item.get('leave')
 
 
 def status_folder(state: State, item: dict[str, Any]) -> str:

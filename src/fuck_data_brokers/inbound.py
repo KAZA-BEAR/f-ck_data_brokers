@@ -464,7 +464,11 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
         state, {ref: sent[ref]}, str(message['From']) + '\n' + str(message['Subject']) + '\n' + body[:3000]) == ref)
     if bounce or addresses.plain_domain(sender) and theirs:
         if not act:
-            return {'ref': ref, 'broker': broker['name'], 'kind': replies.reply_kind(state, ref, text, automatic=automatic), 'answer': None}
+            kind = replies.reply_kind(state, ref, text, automatic=automatic)
+            item = {'ref': ref, 'broker': broker['name'], 'kind': kind, 'answer': None}
+            if replies.leaves_unfiled(state, ref, kind):
+                item['leave'] = True  # a refusal the tool could not answer stays in the inbox, however it was read
+            return item
         return replies.read_reply(state, ref, text, automatic=automatic, sender=vouched, arrived=arrived_at(message))
     return {'ref': ref, 'broker': broker['name'], 'kind': 'stranger', 'answer': None, 'meaning': 'A reply came from ' + (sender or 'an unknown address') + ', which is not the broker\'s own address, so I changed nothing. Read it yourself; if it is theirs, paste it with "reply".'}
 
