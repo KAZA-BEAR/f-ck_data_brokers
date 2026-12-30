@@ -172,7 +172,6 @@ class Memory:
     and UID, or the provider's own id. Never by Message-ID, which whoever writes a mail chooses."""
 
     def __init__(self, state: State, mailbox: str) -> None:
-        state.pop('sort_mail', None)  # kept by Message-ID once, so not to be trusted
         saved = state.get('sort_seen')
         owner = digest(mailbox.lower())
         kept: dict[str, Any] = saved if isinstance(saved, dict) and saved.get('mailbox') == owner else {'mailbox': owner}

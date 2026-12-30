@@ -11,12 +11,12 @@ from unittest import mock
 from fuck_data_brokers import cli, clock, cloudmail, commands, gmail, inbound, mailapi, mailsettings, mailsort, storage, tracker
 
 from .support import FdbCase
-from .test_inbox import InboxTests
+from .test_mail_servers import raw_mail
 
 
 class SortTests(FdbCase):
     def raw_mail(self, sender, subject, body, ident=None, headers=None):
-        return InboxTests.raw_mail(self, sender, subject, body, ident, headers=headers)
+        return raw_mail(sender, subject, body, ident, headers=headers)
 
     def enable(self, parent='Data brokers'):
         mailsettings.save({'email': 'avery@example.com', 'transport': 'smtp',

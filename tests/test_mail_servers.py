@@ -167,7 +167,6 @@ class MoveOnlyTests(MailServerChecks):
         for refusal in (NO, BAD):
             with self.subTest(refusal=refusal), ImapServer({'INBOX': [self.done]}) as server:
                 self.state.pop('read', None)
-                self.state['sort_held'] = ['<done@x>']  # left by the earlier copy-and-expunge way of filing
                 server.faults = {'MOVE': refusal, 'EXPUNGE': NO}
                 kinds, report = self.run_inbox(server)
                 self.assertEqual(kinds, ['done'])
@@ -175,7 +174,6 @@ class MoveOnlyTests(MailServerChecks):
                 self.assertEqual(len(report['sort_notes']), 1, report['sort_notes'])
                 self.assertEqual(server.contents('INBOX'), [self.done])
                 self.assertEqual(server.contents('Data brokers/done'), [])
-                self.assertNotIn('sort_held', self.state)
                 server.faults = {}
                 self.assertEqual(self.run_inbox(server)[1]['filed'], 1, 'the next run tries again')
                 self.assertEqual(server.contents('Data brokers/done'), [self.done])
@@ -391,10 +389,8 @@ class ExactMessageTests(MailServerChecks):
 
     def test_what_an_earlier_version_remembered_by_message_id_is_not_trusted(self):
         self.state['read'] = ['<one@x>']
-        self.state['sort_mail'] = {'<one@x>': {'ref': self.request['ref'], 'kind': 'done'}}
         server = self.server({'INBOX': [self.mail(sender='stranger@elsewhere.example')]})
         self.assertEqual(self.run_inbox(server), ([], 0))
-        self.assertNotIn('sort_mail', self.state)
 
     def test_other_mail_under_a_known_uid_is_checked_again(self):
         server = self.server({'INBOX': [self.mail()]}, capabilities=('IMAP4REV1',))
