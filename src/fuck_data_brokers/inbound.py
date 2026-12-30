@@ -565,32 +565,56 @@ def plain_mailbox(wire: str) -> str:
     return decode_mailbox(text)
 
 
+def imap_fetched(data: Iterable[Any]) -> list[tuple[bytes, bytes]]:
+    """Each literal a FETCH brought, with all the server said about it. imaplib gives what stands before the literal with
+    it and what stands after on its own, and a server may put the UID or the date in either place."""
+    items, found = list(data or ()), []
+    for index, item in enumerate(items):
+        if not isinstance(item, tuple):  # a server may slip another message's flag change in
+            continue
+        after = items[index + 1] if index + 1 < len(items) else b''
+        if not isinstance(after, bytes) or re.match(rb'\d+ \(', after):
+            after = b''
+        found.append((item[0] + b' ' + after, item[1]))
+    return found
+
+
 def imap_uid_in(blob: object) -> str:
-    found = re.search(rb'\bUID (\d+)\b', blob if isinstance(blob, bytes) else b'')
+    found = re.search(rb'(?:^|[ (])UID (\d+)(?=[ )]|$)', blob if isinstance(blob, bytes) else b'', re.I)
     return found.group(1).decode('ascii') if found else ''
 
 
+def imap_body(box: imaplib.IMAP4, uid: str) -> tuple[bytes | None, str]:
+    """The text of the message with this UID, and the UID again when the server confirms it is that message. A server
+    that leaves the UID out of its answer still has the message read, but it is not filed."""
+    found = imap_fetched(box.uid('FETCH', uid, '(BODY.PEEK[])')[1])
+    for said, raw in found:
+        if imap_uid_in(said) == uid:
+            return raw, uid
+    if len(found) == 1 and not imap_uid_in(found[0][0]):
+        return found[0][1], ''
+    return None, ''
+
+
 def imap_validity(box: imaplib.IMAP4) -> str:
+    """The number under which a folder's UIDs hold, or empty when the server gave none."""
     try:
         _status, data = box.response('UIDVALIDITY')
     except Exception:
         return ''
     blob = data[0] if isinstance(data, (list, tuple)) and data else data
-    if isinstance(blob, bytes):
-        return blob.decode('ascii', 'replace')
-    return str(blob or '')
+    value = (blob.decode('ascii', 'replace') if isinstance(blob, bytes) else str(blob or '')).strip()
+    return value if re.fullmatch(r'[0-9]+', value) else ''
 
 
-def imap_uidplus(box: imaplib.IMAP4) -> bool:
-    caps = [str(item).upper() for item in getattr(box, 'capabilities', ()) or ()]
-    if 'UIDPLUS' in caps:
-        return True
-    try:
-        _status, data = box.capability()
-    except Exception:
+def imap_can_move(box: imaplib.IMAP4) -> bool:
+    """Whether the server offers MOVE (RFC 6851, and part of IMAP4rev2). Asked after sign-in, since many servers say
+    less before it and imaplib's own list is from then."""
+    status, data = box.capability()
+    if status != 'OK':
         return False
-    blob = b' '.join(item if isinstance(item, bytes) else str(item).encode() for item in (data or ()) if item)
-    return b'UIDPLUS' in blob.upper()
+    offered = {word.upper() for item in data or () if isinstance(item, bytes) for word in item.decode('ascii', 'replace').split()}
+    return bool(offered & {'MOVE', 'IMAP4REV2'})
 
 
 def imap_ensure(box: imaplib.IMAP4, name: str) -> None:
@@ -599,24 +623,28 @@ def imap_ensure(box: imaplib.IMAP4, name: str) -> None:
         raise errors.Oops('Your mailbox would not create the folder "' + name + '".')
 
 
-def imap_move(box: imaplib.IMAP4, uid: str, dest: str, copied: bool = False) -> str:
-    """Move one message by UID. Returns 'moved', or 'held' when a copy landed but the original could not be removed."""
-    wire = imap_folder(dest)
-    try:
-        status, _ = box.uid('MOVE', uid, wire)
-        if status == 'OK':
-            return 'moved'
-    except Exception:
-        pass
-    if not imap_uidplus(box):
-        raise errors.Oops('Your mailbox cannot file mail safely, so the message was left where it is.')
-    if not copied and box.uid('COPY', uid, wire)[0] != 'OK':
-        raise errors.Oops('Your mailbox would not file a message into "' + dest + '".')
-    if box.uid('STORE', uid, '+FLAGS', r'(\Deleted)')[0] != 'OK':
-        return 'held'
-    if box.uid('EXPUNGE', uid)[0] != 'OK':
-        raise errors.Oops('Your mailbox would not finish filing a message into "' + dest + '".')
-    return 'moved'
+def imap_move(box: imaplib.IMAP4, uid: str, dest: str) -> None:
+    """Move one message by UID, in one step. Nothing is copied, marked deleted or expunged: a copy left behind by a
+    failure halfway cannot be told from the only copy later."""
+    if box.uid('MOVE', uid, imap_folder(dest))[0] != 'OK':
+        raise errors.Oops('Your mailbox would not move it into "' + dest + '".')
+
+
+def imap_present(box: imaplib.IMAP4, uids: list[str]) -> set[str]:
+    """Which of these UIDs the open folder still holds. A MOVE of one that is gone answers OK all the same."""
+    present: set[str] = set()
+    for start in range(0, len(uids), 500):
+        status, data = box.uid('SEARCH', 'UID', ','.join(uids[start:start + 500]))
+        if status != 'OK':
+            raise errors.Oops('Your mailbox would not say which messages are still there.')
+        present.update(uid.decode('ascii', 'replace') for line in data or () if isinstance(line, bytes) for uid in line.split())
+    return present
+
+
+def mailbox_key(wire: str) -> str:
+    """One name for a folder however it is written. INBOX is the same in any case."""
+    name = plain_mailbox(wire)
+    return 'INBOX' if name.upper() == 'INBOX' else name
 
 
 def inbox(state: State, password: str | None = None, connect: Callable[..., imaplib.IMAP4] | None = None, missing: list[str] | None = None, interactive: bool = False, report: dict[str, Any] | None = None) -> list[dict[str, Any]]:
@@ -655,7 +683,8 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
     filed = 0
     sort_notes: list[str] = []
     known = state.setdefault('sort_mail', {}) if sorting['enabled'] else {}
-    held = set(state.get('sort_held') or [])
+    if sorting['enabled']:
+        state.pop('sort_held', None)  # copies an earlier way of filing left behind; nothing is done about them now
 
     def match_header(sender, subject, ident, arrived, thread='', keep_seen=False):
         sender = addresses.sender(sender)
@@ -751,8 +780,6 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                     except Exception as problem:
                         sort_notes.append('Mail was read, but filing stopped: ' + (str(problem) or type(problem).__name__)[:120])
             finished = True
-            if sorting['enabled']:
-                state['sort_held'] = sorted(held)
             if report is not None:
                 report.update(filed=filed, parent=sorting['parent'], sort_notes=sort_notes)
             return out
@@ -763,20 +790,17 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
             box.login(options['user'], password)
             folders = [(name, imap_folder(name)) for name in mail_folders()]
             delim = '/'
-            if 'FDB_IMAP_FOLDERS' not in os.environ or sorting['enabled']:
+            if 'FDB_IMAP_FOLDERS' not in os.environ:
+                folders += [('', wire) for wire in junk_folders(box)]  # already as IMAP takes it; nobody typed its name
+            if sorting['enabled']:
                 delim, listed = listed_mailboxes(box)
-                if 'FDB_IMAP_FOLDERS' not in os.environ:
-                    folders += [('', wire) for wire in junk_folders(box)]  # already as IMAP takes it; nobody typed its name
-                if sorting['enabled']:
-                    parent = sorting['parent']
-                    wanted_leaves = set(mailsort.status_keys())
-                    seen_wires = {wire for _name, wire in folders}
-                    for wire in listed:
-                        plain = plain_mailbox(wire)
-                        prefix = parent + delim
-                        if plain.startswith(prefix) and plain[len(prefix):] in wanted_leaves and wire not in seen_wires:
-                            folders.append(('', wire))
-                            seen_wires.add(wire)
+                prefix = sorting['parent'] + delim
+                wanted_leaves = set(mailsort.status_keys())
+                folders += [('', wire) for wire in listed if plain_mailbox(wire).startswith(prefix) and plain_mailbox(wire)[len(prefix):] in wanted_leaves]
+                once: dict[str, tuple[str, str]] = {}
+                for name, wire in folders:
+                    once.setdefault(mailbox_key(wire), (name, wire))
+                folders = list(once.values())
             headers = ('(UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)])'
                        if sorting['enabled'] else
                        '(INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)])')
@@ -794,7 +818,8 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                 numbers = (found_ids[0] or b'').split() if status == 'OK' and found_ids else []
                 wanted = []
                 for start in range(0, len(numbers), 500):
-                    for item in box.fetch(b','.join(numbers[start:start + 500]), headers)[1]:  # type: ignore
+                    answer = box.fetch(b','.join(numbers[start:start + 500]), headers)[1]  # type: ignore
+                    for item in imap_fetched(answer) if sorting['enabled'] else answer:
                         if not isinstance(item, tuple):  # a server may slip another message's flag change in
                             continue
                         try:  # header lines no parser takes are passed over, and the rest still looked at
@@ -812,57 +837,58 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                     if seen_before and sorting['enabled']:
                         found = stored_item(ident)
                         if found:
-                            remember((wire, uid, validity, ident), found, plain_mailbox(wire) if isinstance(wire, str) else '')
+                            remember((wire, uid, validity), found, mailbox_key(wire))
                             continue
-                    raw = next((item[1] for item in box.fetch(number, '(BODY.PEEK[])')[1] if isinstance(item, tuple)), None)
+                    if uid:  # by UID, so the text read is that of the message filed, whatever else left the folder meanwhile
+                        raw, uid = imap_body(box, uid)
+                    else:
+                        raw = next((item[1] for item in box.fetch(number, '(BODY.PEEK[])')[1] if isinstance(item, tuple)), None)
                     if raw is None:
                         continue
                     found = already_read(pick, raw) if seen_before else consume(pick, raw)
                     note_sort(ident, found)
-                    remember((wire, uid, validity, ident), found, plain_mailbox(wire) if isinstance(wire, str) else '')
+                    remember((wire, uid, validity), found, mailbox_key(wire))
             if sorting['enabled'] and filing:
                 try:
                     parent = sorting['parent']
-                    imap_ensure(box, parent)
-                    by_folder: dict[str, list[tuple[Any, dict[str, Any], str]]] = {}
-                    for handle, item, here in filing:
-                        by_folder.setdefault(handle[0], []).append((handle, item, here))
-                    for source, items in by_folder.items():
+                    by_folder: dict[str, list[tuple[str, str, str]]] = {}  # source -> (uid, validity, destination)
+                    for (source, uid, validity), item, here in filing:
+                        dest = mailsort.folder_path(parent, mailsort.status_folder(state, item), delim)
+                        if dest and here != dest:
+                            by_folder.setdefault(source, []).append((uid, validity, dest))
+                    if by_folder and not imap_can_move(box):
+                        sort_notes.append('Your mail server does not offer the MOVE command, so no mail was filed. It was left where it is.')
+                        by_folder = {}
+                    made: set[str] = set()
+                    for source, moves in by_folder.items():
+                        validity = moves[0][1]
+                        ready = {uid: dest for uid, _validity, dest in moves if uid}
+                        if not validity or len(ready) < len(moves):
+                            sort_notes.append('Your mail server did not identify mail in "' + plain_mailbox(source) + '" reliably, so it was left where it is.')
+                        if not validity or not ready:
+                            continue
                         if box.select(source, readonly=False)[0] != 'OK':
                             sort_notes.append('A folder could not be opened to file mail.')
                             continue
-                        if items[0][0][2] and imap_validity(box) != items[0][0][2]:
+                        if imap_validity(box) != validity:
                             sort_notes.append('A folder changed while mail was being read, so nothing in it was filed.')
                             continue
-                        ready = []
-                        for handle, item, here in items:
-                            dest = mailsort.folder_path(parent, mailsort.status_folder(state, item), delim)
-                            if not dest or here == dest:
+                        present = imap_present(box, list(ready))
+                        for uid, dest in ready.items():
+                            if uid not in present:
                                 continue
-                            uid = handle[1]
-                            if uid:
-                                ready.append((uid, dest, handle[3]))
-                            else:
-                                sort_notes.append('A message was not filed: no UID')
-                        for uid, dest, ident in ready:
                             try:
-                                imap_ensure(box, dest)
-                                key = (ident or '').strip()
-                                outcome = imap_move(box, uid, dest, copied=key in held)
-                                if outcome == 'held':
-                                    if key:
-                                        held.add(key)
-                                    sort_notes.append('A message was copied but not removed from its folder, so it will not be copied again.')
-                                else:
-                                    held.discard(key)
-                                    filed += 1
+                                for name in (parent, dest):
+                                    if name not in made:
+                                        imap_ensure(box, name)
+                                        made.add(name)
+                                imap_move(box, uid, dest)
+                                filed += 1
                             except Exception as problem:
                                 sort_notes.append('A message was not filed: ' + (str(problem) or type(problem).__name__)[:120])
                 except Exception as problem:
                     sort_notes.append('Mail was read, but filing stopped: ' + (str(problem) or type(problem).__name__)[:120])
         finished = True
-        if sorting['enabled']:
-            state['sort_held'] = sorted(held)
     except ssl.SSLCertVerificationError:
         raise errors.Oops(mailsettings.CERT_HELP) from None
     except imaplib.IMAP4.error as problem:

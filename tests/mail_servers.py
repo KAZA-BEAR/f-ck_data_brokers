@@ -43,19 +43,23 @@ class ImapServer:
     """A minimal IMAP4 server for exactly the commands ``inbound`` sends, with fault injection per command."""
 
     def __init__(self, folders, delimiter='/', validity=1, capabilities=('IMAP4REV1', 'MOVE', 'UIDPLUS'),
-                 junk=('Junk',), readonly_boxes=()):
+                 junk=('Junk',), readonly_boxes=(), before_login=('IMAP4REV1',), uid_last=False, no_uid=False):
         self.delimiter = delimiter
         self.validity = validity
         self.capabilities = tuple(capabilities)
+        self.before_login = tuple(before_login)  # many servers name MOVE only once you are signed in
+        self.uid_last = uid_last  # UID and INTERNALDATE after the literal, as RFC 3501 allows
+        self.no_uid = no_uid
         self.junk = set(junk)
         self.readonly_boxes = set(readonly_boxes)
         self.boxes: dict[str, list[Message]] = {}
-        self._next_uid = 100
+        self._next_uid: dict[str, int] = {}  # each folder counts its own UIDs, so two folders share numbers
         for name, messages in folders.items():
             self.boxes[name] = []
             for raw in (messages.values() if isinstance(messages, dict) else messages):
                 self._add(name, raw)
         self.faults: dict[str, object] = {}  # token -> action, or (action, nth-occurrence)
+        self.hooks: dict[str, object] = {}  # token -> something another mail app does just before that command
         self._counts: dict[str, int] = {}
         self.log: list[tuple[str, ...]] = []  # every client command, verb first
         self._sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -89,17 +93,19 @@ class ImapServer:
     # -- store -------------------------------------------------------------
     def _add(self, name: str, raw: bytes, uid: int | None = None) -> int:
         if uid is None:
-            self._next_uid += 1
-            uid = self._next_uid
+            uid = self._next_uid[name] = self._next_uid.get(name, 100) + 1
         self.boxes.setdefault(name, []).append(Message(uid, raw))
         return uid
 
     def _find(self, uid: int):
-        for name, messages in self.boxes.items():
-            for message in messages:
-                if message.uid == uid:
-                    return name, message
-        return None, None
+        """A UID names a message in the open folder only."""
+        for index, message in enumerate(self.boxes.get(self.selected, [])):
+            if message.uid == uid:
+                return index + 1, message
+        return 0, None
+
+    def contents(self, name):
+        return [message.raw for message in self.boxes.get(name, [])]
 
     # -- faults ------------------------------------------------------------
     def _action(self, token: str):
@@ -133,6 +139,7 @@ class ImapServer:
         conn.sendall(b'* OK mail-servers test IMAP ready\r\n')
         self.selected = None
         self.readonly = False
+        self.signed_in = False
         buf = b''
         while not self._stop:
             while b'\r\n' not in buf:
@@ -158,6 +165,9 @@ class ImapServer:
         else:
             self.log.append((verb, *args))
 
+        hook = self.hooks.pop(token, None)
+        if hook:
+            hook(self)
         action = self._action(token)
         if action == DROP:
             raise BrokenConnection()
@@ -165,7 +175,7 @@ class ImapServer:
             self._send(conn, '%s %s %s refused by test\r\n' % (tag, action, verb))
             return
 
-        handler = getattr(self, '_do_' + (token.lower() if verb == 'UID' else verb.lower()), None)
+        handler = getattr(self, '_do_' + verb.lower(), None)
         if verb == 'UID':
             self._do_uid(conn, tag, args)
         elif handler:
@@ -175,10 +185,11 @@ class ImapServer:
 
     # -- commands ----------------------------------------------------------
     def _do_capability(self, conn, tag, args):
-        self._send(conn, '* CAPABILITY ' + ' '.join(self.capabilities) + '\r\n')
+        self._send(conn, '* CAPABILITY ' + ' '.join(self.capabilities if self.signed_in else self.before_login) + '\r\n')
         self._send(conn, '%s OK CAPABILITY done\r\n' % tag)
 
     def _do_login(self, conn, tag, args):
+        self.signed_in = True
         self._send(conn, '%s OK LOGIN done\r\n' % tag)
 
     def _do_logout(self, conn, tag, args):
@@ -196,10 +207,11 @@ class ImapServer:
     def _select(self, conn, tag, args, readonly):
         name = _unquote(args[0]) if args else 'INBOX'
         if name not in self.boxes:
+            self.selected = None
             self._send(conn, '%s NO [NONEXISTENT] no such mailbox\r\n' % tag)
             return
         self.selected = name
-        self.readonly = readonly
+        self.readonly = readonly or name in self.readonly_boxes
         self._send(conn, '* %d EXISTS\r\n' % len(self.boxes[name]))
         self._send(conn, '* 0 RECENT\r\n')
         if self.validity:
@@ -233,20 +245,19 @@ class ImapServer:
         self._send(conn, '%s OK SEARCH done\r\n' % tag)
 
     def _fetch(self, conn, messages, att: str, by_uid: bool):
-        want_uid = by_uid or 'UID' in att.upper()
+        want_uid = (by_uid or 'UID' in att.upper()) and not self.no_uid
         header_only = 'HEADER' in att.upper()
-        stamp = imaplib.Time2Internaldate(clock.now())
         for seq, message in messages:
+            extra = ['UID %d' % message.uid] if want_uid else []
             if header_only:
-                head = re.split(b'\r?\n\r?\n', message.raw, maxsplit=1)[0] + b'\r\n\r\n'
-                lead = ('UID %d ' % message.uid) if want_uid else ''
-                meta = '* %d FETCH (%sINTERNALDATE %s BODY[HEADER.FIELDS (FROM SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)] {%d}' % (
-                    seq, lead, stamp, len(head))
-                conn.sendall(meta.encode() + b'\r\n' + head + b')\r\n')
+                data = re.split(b'\r?\n\r?\n', message.raw, maxsplit=1)[0] + b'\r\n\r\n'
+                extra.append('INTERNALDATE ' + imaplib.Time2Internaldate(clock.now()))
+                part = 'BODY[HEADER.FIELDS (FROM SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)]'
             else:
-                lead = ('UID %d ' % message.uid) if want_uid else ''
-                meta = '* %d FETCH (%sBODY[] {%d}' % (seq, lead, len(message.raw))
-                conn.sendall(meta.encode() + b'\r\n' + message.raw + b')\r\n')
+                data, part = message.raw, 'BODY[]'
+            lead = '' if self.uid_last else ''.join(item + ' ' for item in extra)
+            tail = ''.join(' ' + item for item in extra) if self.uid_last else ''
+            conn.sendall(('* %d FETCH (%s%s {%d}' % (seq, lead, part, len(data))).encode() + b'\r\n' + data + (tail + ')\r\n').encode())
 
     def _selected_set(self, spec: str):
         messages = self.boxes.get(self.selected, [])
@@ -267,49 +278,49 @@ class ImapServer:
     def _do_uid(self, conn, tag, args):
         sub = args[0].upper()
         rest = args[1:]
-        if sub == 'MOVE':
-            uid = int(rest[0])
-            dest = _unquote(rest[1])
-            name, message = self._find(uid)
-            if message is None or dest not in self.boxes:
-                self._send(conn, '%s NO cannot move\r\n' % tag)
-                return
-            self.boxes[name].remove(message)
-            self._add(dest, message.raw)
-            self._send(conn, '%s OK [COPYUID %d %d %d] MOVE done\r\n' % (tag, self.validity, uid, self._next_uid))
+        messages = self.boxes.get(self.selected, [])
+        if sub == 'SEARCH':
+            uids = [str(m.uid) for m in messages]
+            if rest and rest[0].upper() == 'UID':
+                uids = [uid for uid in uids if uid in rest[1].split(',')]
+            self._send(conn, '* SEARCH ' + ' '.join(uids) + '\r\n')
+            self._send(conn, '%s OK UID SEARCH done\r\n' % tag)
             return
-        if sub == 'COPY':
-            uid = int(rest[0])
+        if sub == 'FETCH':
+            wanted = rest[0].split(',')
+            self._fetch(conn, [(i + 1, m) for i, m in enumerate(messages) if str(m.uid) in wanted], ' '.join(rest[1:]), by_uid=True)
+            self._send(conn, '%s OK UID FETCH done\r\n' % tag)
+            return
+        if sub == 'MOVE' and not {'MOVE', 'IMAP4REV2'} & {c.upper() for c in self.capabilities}:
+            self._send(conn, '%s BAD unknown UID command\r\n' % tag)
+            return
+        if self.readonly:
+            self._send(conn, '%s NO [READ-ONLY] mailbox is read-only\r\n' % tag)
+            return
+        seq, message = self._find(int(rest[0]))
+        if sub in ('MOVE', 'COPY'):
             dest = _unquote(rest[1])
-            name, message = self._find(uid)
-            if message is None or dest not in self.boxes:
-                self._send(conn, '%s NO cannot copy\r\n' % tag)
+            if dest not in self.boxes:
+                self._send(conn, '%s NO [TRYCREATE] no such mailbox\r\n' % tag)
                 return
-            self._add(dest, message.raw)
-            self._send(conn, '%s OK COPY done\r\n' % tag)
+            if message is None:  # a UID that is gone is passed over without an error (RFC 3501, 6.4.8)
+                self._send(conn, '%s OK nothing to do\r\n' % tag)
+                return
+            new = self._add(dest, message.raw)
+            if sub == 'MOVE':
+                self._send(conn, '* OK [COPYUID %d %d %d] moved\r\n* %d EXPUNGE\r\n' % (self.validity, message.uid, new, seq))
+                messages.remove(message)
+            self._send(conn, '%s OK %s done\r\n' % (tag, sub))
             return
         if sub == 'STORE':
-            uid = int(rest[0])
-            _name, message = self._find(uid)
             if message is not None and 'DELETED' in ' '.join(rest).upper():
                 message.flags.add('\\Deleted')
             self._send(conn, '%s OK STORE done\r\n' % tag)
             return
         if sub == 'EXPUNGE':
-            uid = int(rest[0]) if rest and rest[0].isdigit() else None
-            for name, messages in self.boxes.items():
-                for message in list(messages):
-                    if '\\Deleted' in message.flags and (uid is None or message.uid == uid):
-                        messages.remove(message)
+            if message is not None and '\\Deleted' in message.flags:
+                messages.remove(message)
             self._send(conn, '%s OK EXPUNGE done\r\n' % tag)
-            return
-        if sub == 'FETCH':
-            spec = rest[0]
-            att = ' '.join(rest[1:])
-            messages = self.boxes.get(self.selected, [])
-            chosen = [(i + 1, m) for i, m in enumerate(messages) if str(m.uid) in spec.split(',')]
-            self._fetch(conn, chosen, att, by_uid=True)
-            self._send(conn, '%s OK UID FETCH done\r\n' % tag)
             return
         self._send(conn, '%s BAD unknown UID command\r\n' % tag)
 
@@ -324,17 +335,18 @@ class ImapServer:
 
     def never_destructive(self) -> bool:
         """Sorting must file with MOVE only: it must never copy, flag deleted or expunge."""
-        return not any(entry[:1] in (('COPY',), ('STORE',), ('EXPUNGE',)) or entry[:2] == ('UID', 'COPY')
-                       or entry[:2] == ('UID', 'STORE') or entry[:2] == ('UID', 'EXPUNGE') for entry in self.log)
+        # CLOSE expunges too, and a FETCH without PEEK marks mail as read.
+        return not any(verb in ('COPY', 'STORE', 'EXPUNGE', 'CLOSE', 'APPEND', 'DELETE', 'RENAME') for verb in self.verbs()) and not any(
+            re.search(r'BODY\[|RFC822(?!\.)', ' '.join(entry)) for entry in self.log)
 
     def writes(self) -> list[tuple[str, ...]]:
         """The commands that change the mailbox, so a sort-off run can be shown to send none."""
-        change = {'CREATE', 'SUBSCRIBE', 'DELETE', 'RENAME', 'APPEND', 'STORE', 'EXPUNGE', 'SELECT'}
+        change = {'CREATE', 'SUBSCRIBE', 'DELETE', 'RENAME', 'APPEND', 'STORE', 'EXPUNGE', 'SELECT', 'COPY', 'MOVE', 'CLOSE'}
         out = []
         for entry in self.log:
-            if entry[0] == 'UID' and entry[1] in ('MOVE', 'COPY', 'STORE', 'EXPUNGE'):
+            if entry[0] == 'UID' and entry[1] in change:
                 out.append(entry[:2])
-            elif entry[0] in change and entry[0] != 'SELECT':
+            elif entry[0] in change:
                 out.append(entry[:1])
         return out
 
@@ -343,8 +355,7 @@ class ImapServer:
 
     def body_fetches(self) -> int:
         """Full-message downloads (``BODY[]``), as opposed to the header-only fetch the matching uses."""
-        return sum(1 for entry in self.log if entry[0] == 'FETCH' and any('[]' in part for part in entry[1:])
-                   and not any('HEADER' in part for part in entry[1:]))
+        return sum(1 for verb, entry in zip(self.verbs(), self.log) if verb == 'FETCH' and '[]' in ' '.join(entry))
 
 
 class BrokenConnection(Exception):

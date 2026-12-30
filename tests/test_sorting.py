@@ -22,20 +22,15 @@ class SortTests(FdbCase):
         mailsettings.save({'email': 'avery@example.com', 'transport': 'smtp',
                            'sort': {'enabled': True, 'parent': parent}})
 
-    def mailbox(self, folders, delimiter='/', uidplus=True, refuse_move=False, refuse_store=False, shift=False, validity=b'1', validity_on_write=None):
+    def mailbox(self, folders, delimiter='/', move=True, shift=False, validity=b'1', validity_on_write=None):
         """A writable stand-in: folders maps a wire name to {sequence: raw}."""
         boxes = {name: dict(messages) for name, messages in folders.items()}
         uids = {name: {number: str(100 + int(number)).encode() for number in messages} for name, messages in boxes.items()}
         calls = []
         state = {'validity': validity, 'shifted': False}
 
-        def locate(uid):
-            uid = uid.encode() if isinstance(uid, str) else uid
-            for name, mapping in uids.items():
-                for number, value in mapping.items():
-                    if value == uid:
-                        return name, number
-            return None, None
+        def locate(name, uid):
+            return next((number for number, value in uids.get(name, {}).items() if value == uid), None)
 
         def take(source, seq):
             raw = boxes[source].pop(seq)
@@ -56,7 +51,7 @@ class SortTests(FdbCase):
             uids[name] = {str(index).encode(): uids[name][number] for index, number in enumerate(ordered, 1)}
 
         class Mailbox:
-            capabilities = ('IMAP4REV1', 'UIDPLUS') if uidplus else ('IMAP4REV1',)
+            capabilities = ('IMAP4REV1', 'MOVE', 'UIDPLUS') if move else ('IMAP4REV1', 'UIDPLUS')
 
             def __init__(self, host, ssl_context=None):
                 self.open = None
@@ -125,26 +120,18 @@ class SortTests(FdbCase):
             def uid(self, command, uid, *args):
                 uid = uid.encode() if isinstance(uid, str) else uid
                 calls.append(('uid', command, uid) + args)
-                source, seq = locate(uid)
-                if source is None:
-                    return 'NO', [b'']
-                if command == 'MOVE' and not refuse_move:
-                    raw, kept = take(source, seq)
-                    place(args[0], raw, kept)
-                    return 'OK', [b'']
-                if command == 'COPY':
-                    place(args[0], boxes[source][seq], b'copy-' + uid)
-                    return 'OK', [b'']
-                if command == 'STORE':
-                    return ('NO', [b'']) if refuse_store else ('OK', [b''])
-                if command == 'EXPUNGE':
-                    take(source, seq)
-                    return 'OK', [b'']
-                return 'NO', [b'']
-
-            def expunge(self):
-                calls.append(('expunge',))
-                raise AssertionError('plain EXPUNGE must not run')
+                if command == 'SEARCH':
+                    return 'OK', [b' '.join(uids.get(self.here, {}).values())]
+                seq = locate(self.here, uid)
+                if command == 'FETCH':
+                    calls.append(('fetch', args[0], self.here))
+                    return 'OK', [(seq + b' (UID ' + uid + b' BODY[] {1}', boxes[self.here][seq]), b')'] if seq else [None]
+                if command == 'MOVE':
+                    if seq:
+                        raw, kept = take(self.here, seq)
+                        place(args[0], raw, kept)
+                    return 'OK', [None]
+                raise AssertionError(command + ' must not run')
 
         return Mailbox, boxes, calls
 
@@ -431,40 +418,19 @@ class SortTests(FdbCase):
         self.assertEqual(list(boxes['INBOX']), [b'1'])
         self.assertTrue(any('changed while mail was being read' in note for note in report['sort_notes']))
 
-    def test_move_without_uidplus_files_nothing_and_does_not_expunge(self):
+    def test_a_server_without_move_files_nothing_and_does_not_copy_or_expunge(self):
         request = self.sent_request()
         sender = self.state['brokers'][request['broker']]['email']
         self.enable()
         Mailbox, boxes, calls = self.mailbox({'INBOX': {b'1': self.raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<nouid@example.com>')}},
-                                             uidplus=False, refuse_move=True)
+                                             move=False)
         os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
         report = {}
         inbound.inbox(self.state, 'app-password-for-test', Mailbox, report=report)
         self.assertEqual(report['filed'], 0)
+        self.assertEqual(list(boxes), ['INBOX'])
         self.assertEqual(list(boxes['INBOX']), [b'1'])
-        self.assertFalse(any(call[0] == 'expunge' for call in calls))
-        self.assertFalse(any(call[:2] == ('uid', 'COPY') for call in calls))
-
-    def test_uidplus_fallback_uses_uid_expunge_and_a_refused_store_does_not_copy_again(self):
-        request = self.sent_request()
-        sender = self.state['brokers'][request['broker']]['email']
-        self.enable()
-        raw = self.raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<plus@example.com>')
-        Mailbox, boxes, calls = self.mailbox({'INBOX': {b'1': raw}}, refuse_move=True)
-        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
-        inbound.inbox(self.state, 'app-password-for-test', Mailbox)
-        self.assertTrue(any(call[:2] == ('uid', 'EXPUNGE') for call in calls))
-        self.assertFalse(any(call[0] == 'expunge' for call in calls))
-        self.assertEqual(list(boxes['INBOX']), [])
-
-        request = self.sent_request()
-        sender = self.state['brokers'][request['broker']]['email']
-        raw = self.raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<hold@example.com>')
-        Mailbox, boxes, calls = self.mailbox({'INBOX': {b'1': raw}}, refuse_move=True, refuse_store=True)
-        inbound.inbox(self.state, 'app-password-for-test', Mailbox)
-        self.assertEqual(sum(1 for call in calls if call[:2] == ('uid', 'COPY')), 1)
-        inbound.inbox(self.state, 'app-password-for-test', Mailbox)
-        self.assertEqual(sum(1 for call in calls if call[:2] == ('uid', 'COPY')), 1)
+        self.assertFalse(any(call[0] == 'create' or call[0] == 'uid' and call[1] != 'FETCH' for call in calls))
 
     def test_unrelated_same_domain_mail_and_click_link_stay_in_the_inbox(self):
         request = self.sent_request()
@@ -550,7 +516,7 @@ class SortTests(FdbCase):
         out = io.StringIO()
         with mock.patch.object(inbound, 'reach', lambda connect, host, options=None: Mailbox(host)), \
                 mock.patch.dict(os.environ, {'FDB_IMAP_HOST': 'imap.example.com', 'FDB_IMAP_PASS': 'app-password-for-test'}), \
-                mock.patch.object(inbound, 'imap_ensure', side_effect=RuntimeError('folder refused')), \
+                mock.patch.object(inbound, 'imap_can_move', side_effect=RuntimeError('folder refused')), \
                 contextlib.redirect_stdout(out):
             commands.do_inbox(self.state)
         self.assertIn('they say it is done', out.getvalue().lower())
