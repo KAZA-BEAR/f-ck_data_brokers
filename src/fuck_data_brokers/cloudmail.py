@@ -9,7 +9,7 @@ import json
 import os
 import re
 import time
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import quote, unquote, urlencode, urlsplit
 from collections.abc import Iterator
 from typing import TYPE_CHECKING, Any
 
@@ -57,8 +57,46 @@ def microsoft(settings: MailSettings, refresh: str | None = None) -> dict[str, A
     raise errors.Oops('The Microsoft sign-in code expired. Try again.')
 
 
+GRAPH_HOST = 'graph.microsoft.com'
+# One folder's list, in either way Microsoft writes it: /mailFolders/ID/messages or /mailfolders('ID')/messages.
+GRAPH_LIST = re.compile(r"/v1\.0/me/mailfolders(?:/([^/]+)|\((?:'|%27)([^/()]+?)(?:'|%27)\))/(messages|childfolders)", re.I)
+
+
+def graph_place(path: str) -> tuple[str, str] | None:
+    """The folder and the list a Graph path names, however it is spelled."""
+    if path.lower() == '/v1.0/me/mailfolders':
+        return '', 'mailfolders'
+    found = GRAPH_LIST.fullmatch(path)
+    if not found:
+        return None
+    folder = unquote(found.group(1) or found.group(2))
+    return (folder.lower() if folder.lower() in ('inbox', 'junkemail') else folder), found.group(3).lower()
+
+
+def next_page(link: object, base: str) -> str:
+    """The path of the next page of the list at `base`. The sign-in goes along, so only to Microsoft over https, and
+    only within the same folder."""
+    try:
+        page = urlsplit(link) if isinstance(link, str) else None
+    except ValueError:
+        page = None
+    place = graph_place(page.path) if page else None
+    if page is None or page.scheme != 'https' or page.netloc != GRAPH_HOST or place is None or place != graph_place(base):
+        raise errors.Oops('Unexpected Microsoft Graph page link. Stopped reading mail.')
+    return page.path + '?' + page.query
+
+
+def graph_query(since: float) -> str:
+    date = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(max(0, since)))
+    # The list is asked for the same few fields as before. Every header of a hundred messages a page is a far larger
+    # answer, and Microsoft documents asking for them on one message only; a reply found here by its sender or its
+    # subject is still checked for the letter's ID once it is downloaded.
+    return urlencode({'$select': 'id,subject,from,internetMessageId,receivedDateTime',
+                      '$filter': 'receivedDateTime ge ' + date, '$top': 100}, quote_via=quote)
+
+
 class Graph:
-    host = 'graph.microsoft.com'
+    host = GRAPH_HOST
     inbox = '/v1.0/me/mailFolders/inbox/messages'
     # Brokers' replies land in junk email too, as the IMAP reader already allows for with the junk folder.
     junk = '/v1.0/me/mailFolders/junkemail/messages'
@@ -78,107 +116,87 @@ class Graph:
 
     @mailapi.message_list
     def messages(self, since: float) -> Iterator[MailItem]:
-        date = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(max(0, since)))
-        # The list is asked for the same few fields as before. Every header of a hundred messages a page is a far larger
-        # answer, and Microsoft documents asking for them on one message only; a reply found here by its sender or its
-        # subject is still checked for the letter's ID once it is downloaded.
-        query = urlencode({'$select': 'id,subject,from,internetMessageId,receivedDateTime',
-                           '$filter': 'receivedDateTime ge ' + date, '$top': 100}, quote_via=quote)
+        query = graph_query(since)
         for folder in self.folders:
-            path = folder + '?' + query
-            visited = set()
-            while path:
-                if path in visited:
-                    raise errors.Oops('Microsoft Graph repeated a page of mail.')
-                visited.add(path)
-                try:
-                    page = mailapi.request(self.host, path, self.headers)
-                except mailapi.Rejected as problem:
-                    if folder == self.junk and problem.status == 404:  # a mailbox without one still has its inbox read, as over IMAP
-                        break
-                    raise
-                if not isinstance(page.get('value'), list):
-                    raise errors.Oops('Microsoft Graph returned no message list.')
-                for item in page['value']:
-                    sender = ((item.get('from') or {}).get('emailAddress') or {}).get('address', '')
-                    stamp = re.sub(r'\.\d+(?=Z|[+-])', '', item['receivedDateTime'])
-                    date = datetime.datetime.fromisoformat(stamp.replace('Z', '+00:00'))
-                    if date.tzinfo is None:
-                        raise ValueError()
-                    arrived = date.timestamp()
-                    url = '/v1.0/me/messages/' + mailapi.message_id(item['id']) + '/$value'
-                    yield (sender, item.get('subject'), item.get('internetMessageId'), arrived, '',
-                           lambda url=url: mailapi.request(self.host, url, self.headers, raw=True, limit=16 * 1024 * 1024), item['id'])
-                link = page.get('@odata.nextLink')
-                if not link:
-                    break
-                next_page = urlsplit(link)
-                if next_page.scheme != 'https' or next_page.netloc != self.host or next_page.path.lower() != folder.lower():
-                    raise errors.Oops('Unexpected Microsoft Graph page link. Stopped reading mail.')
-                path = next_page.path + '?' + next_page.query
+            yield from self.folder_messages(folder, query)
 
     @mailapi.message_list
     def filed_messages(self, since: float) -> Iterator[MailItem]:
         """Mail in the status folders, listed apart so that a fault here costs none of the replies read from the inbox."""
-        date = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(max(0, since)))
-        query = urlencode({'$select': 'id,subject,from,internetMessageId,receivedDateTime',
-                           '$filter': 'receivedDateTime ge ' + date, '$top': 100}, quote_via=quote)
+        query = graph_query(since)
         for folder in self.sort_folders():
-            path = folder + '?' + query
-            visited = set()
-            while path:
-                if path in visited:
-                    raise errors.Oops('Microsoft Graph repeated a page of mail.')
-                visited.add(path)
+            yield from self.folder_messages(folder, query)
+
+    def folder_messages(self, folder: str, query: str) -> Iterator[MailItem]:
+        path = folder + '?' + query
+        visited = set()
+        while path:
+            if path in visited:
+                raise errors.Oops('Microsoft Graph repeated a page of mail.')
+            visited.add(path)
+            try:
                 page = mailapi.request(self.host, path, self.headers)
-                if not isinstance(page.get('value'), list):
-                    raise errors.Oops('Microsoft Graph returned no message list.')
-                for item in page['value']:
-                    sender = ((item.get('from') or {}).get('emailAddress') or {}).get('address', '')
-                    stamp = re.sub(r'\.\d+(?=Z|[+-])', '', item['receivedDateTime'])
-                    date = datetime.datetime.fromisoformat(stamp.replace('Z', '+00:00'))
-                    if date.tzinfo is None:
-                        raise ValueError()
-                    arrived = date.timestamp()
-                    url = '/v1.0/me/messages/' + mailapi.message_id(item['id']) + '/$value'
-                    yield (sender, item.get('subject'), item.get('internetMessageId'), arrived, '',
-                           lambda url=url: mailapi.request(self.host, url, self.headers, raw=True, limit=16 * 1024 * 1024), item['id'])
-                link = page.get('@odata.nextLink')
-                if not link:
+            except mailapi.Rejected as problem:
+                if folder == self.junk and problem.status == 404:  # a mailbox without one still has its inbox read, as over IMAP
                     break
-                next_page = urlsplit(link)
-                if next_page.scheme != 'https' or next_page.netloc != self.host or next_page.path.lower() != folder.lower():
-                    raise errors.Oops('Unexpected Microsoft Graph page link. Stopped reading mail.')
-                path = next_page.path + '?' + next_page.query
+                raise
+            if not isinstance(page.get('value'), list):
+                raise errors.Oops('Microsoft Graph returned no message list.')
+            for item in page['value']:
+                sender = ((item.get('from') or {}).get('emailAddress') or {}).get('address', '')
+                stamp = re.sub(r'\.\d+(?=Z|[+-])', '', item['receivedDateTime'])
+                date = datetime.datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+                if date.tzinfo is None:
+                    raise ValueError()
+                arrived = date.timestamp()
+                url = '/v1.0/me/messages/' + mailapi.message_id(item['id']) + '/$value'
+                yield (sender, item.get('subject'), item.get('internetMessageId'), arrived, '',
+                       lambda url=url: mailapi.request(self.host, url, self.headers, raw=True, limit=16 * 1024 * 1024), item['id'])
+            link = page.get('@odata.nextLink')
+            if not link:
+                break
+            path = next_page(link, folder)
 
     def json_headers(self) -> dict[str, str]:
         return {**self.headers, 'Content-Type': 'application/json'}
 
+    def folder_list(self, parent: str | None = None) -> str:
+        return '/v1.0/me/mailFolders' + ('/' + mailapi.message_id(parent) + '/childFolders' if parent else '')
+
+    def listed(self, parent: str | None, query: str = '') -> list[tuple[str, str]]:
+        """Name and id of each folder at the top or under `parent`, over every page."""
+        base = self.folder_list(parent)
+        path = base + ('?' + query if query else '')
+        found, visited = [], set()
+        while path:
+            if path in visited:
+                raise errors.Oops('Microsoft Graph repeated a page of folders.')
+            visited.add(path)
+            page = mailapi.request(self.host, path, self.headers)
+            if not isinstance(page.get('value'), list):
+                raise errors.Oops('Microsoft Graph returned no folder list.')
+            found += [(item['displayName'], item['id']) for item in page['value']
+                      if isinstance(item, dict) and isinstance(item.get('displayName'), str) and isinstance(item.get('id'), str)]
+            link = page.get('@odata.nextLink')
+            if not link:
+                break
+            path = next_page(link, base)
+        return found
+
     def find_folder(self, name: str, parent: str | None = None) -> str:
         key = (parent or '') + '/' + name
-        if key in self.folders_by_name:
-            return self.folders_by_name[key]
-        if parent:
-            path = '/v1.0/me/mailFolders/' + mailapi.message_id(parent) + '/childFolders?' + urlencode({'$filter': "displayName eq '" + name.replace("'", "''") + "'"})
-        else:
-            path = '/v1.0/me/mailFolders?' + urlencode({'$filter': "displayName eq '" + name.replace("'", "''") + "'"})
-        page = mailapi.request(self.host, path, self.headers)
-        for item in page.get('value', []) if isinstance(page.get('value'), list) else ():
-            if isinstance(item, dict) and item.get('displayName') == name and isinstance(item.get('id'), str):
-                self.folders_by_name[key] = item['id']
-                return item['id']
-        return ''
+        if key not in self.folders_by_name:
+            query = urlencode({'$filter': "displayName eq '" + name.replace("'", "''") + "'"}, quote_via=quote)
+            # Outlook holds "Done" and "done" for one folder and refuses to make the second.
+            self.folders_by_name[key] = next((ident for shown, ident in self.listed(parent, query) if shown.casefold() == name.casefold()), '')
+        return self.folders_by_name[key]
 
     def ensure_folder(self, name: str, parent: str | None = None) -> str:
         found = self.find_folder(name, parent)
         if found:
             return found
         body = json.dumps({'displayName': name}).encode()
-        if parent:
-            created = mailapi.request(self.host, '/v1.0/me/mailFolders/' + mailapi.message_id(parent) + '/childFolders',
-                                      self.json_headers(), body, expect=(200, 201))
-        else:
-            created = mailapi.request(self.host, '/v1.0/me/mailFolders', self.json_headers(), body, expect=(200, 201))
+        created = mailapi.request(self.host, self.folder_list(parent), self.json_headers(), body, expect=(200, 201))
         ident = created.get('id')
         if not isinstance(ident, str) or not ident:
             raise errors.Oops('Microsoft Graph did not create the folder for filing mail.')
@@ -189,25 +207,11 @@ class Graph:
         parent = self.find_folder(mailsort.config()['parent'])
         if not parent:
             return []
-        wanted = set(mailsort.status_keys())
-        path = '/v1.0/me/mailFolders/' + mailapi.message_id(parent) + '/childFolders'
-        base = path
-        found, visited = [], set()
-        while path:
-            if path in visited:
-                raise errors.Oops('Microsoft Graph repeated a page of folders.')
-            visited.add(path)
-            page = mailapi.request(self.host, path, self.headers)
-            for item in page.get('value', []) if isinstance(page.get('value'), list) else ():
-                if isinstance(item, dict) and item.get('displayName') in wanted and isinstance(item.get('id'), str):
-                    found.append('/v1.0/me/mailFolders/' + mailapi.message_id(item['id']) + '/messages')
-            link = page.get('@odata.nextLink')
-            if not link:
-                break
-            next_page = urlsplit(str(link))
-            if next_page.scheme != 'https' or next_page.netloc != self.host or next_page.path.lower() != base.lower():
-                raise errors.Oops('Unexpected Microsoft Graph page link. Stopped reading mail.')
-            path = next_page.path + ('?' + next_page.query if next_page.query else '')
+        wanted, found = set(mailsort.status_keys()), []
+        for shown, ident in self.listed(parent):
+            if shown.casefold() in wanted:
+                self.folders_by_name[parent + '/' + shown.casefold()] = ident
+                found.append('/v1.0/me/mailFolders/' + mailapi.message_id(ident) + '/messages')
         return found
 
     def file(self, message_id: str, parent: str, leaf: str) -> bool:

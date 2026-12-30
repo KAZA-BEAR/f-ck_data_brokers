@@ -20,7 +20,7 @@ import urllib.parse
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
-from . import addresses, clock, cloudmail, errors, formcheck, mailsettings, mailsort, outbound, person, registry, replies
+from . import addresses, clock, cloudmail, errors, formcheck, mailapi, mailsettings, mailsort, outbound, person, registry, replies
 from .shapes import Broker, Profile, Request, State
 
 
@@ -662,7 +662,7 @@ def sort_trouble(problem: BaseException) -> str:
     """What went wrong while sorting, in a line fit to show."""
     if connection_gone(problem):
         return 'the connection to your mailbox was lost.'
-    return addresses.printable(str(problem) or type(problem).__name__)[:160]
+    return addresses.printable(str(problem) or type(problem).__name__)[:240 if isinstance(problem, errors.Oops) else 160]
 
 
 def mailbox_key(wire: str) -> str:
@@ -853,6 +853,10 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                             try:
                                 filed += bool(client.file(provider_id, sorting['parent'], leaf))
                             except Exception as problem:
+                                if mailapi.not_allowed(problem):
+                                    raise errors.Oops('your sign-in does not allow it. ' + mailsort.oauth_note(settings['transport'])) from None
+                                if not mailapi.only_this_one(problem):
+                                    raise
                                 note('A message was not filed: ' + sort_trouble(problem))
                                 continue
                             memory.moved(key, client.moved_to)

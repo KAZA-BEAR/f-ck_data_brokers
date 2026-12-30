@@ -12,7 +12,7 @@ import json
 import os
 from unittest import mock
 
-from fuck_data_brokers import errors, inbound, mailapi, mailsettings, mcp_server, records, storage, tracker
+from fuck_data_brokers import cloudmail, errors, inbound, mailapi, mailsettings, mcp_server, records, storage, tracker
 
 from .mail_servers import BAD, DROP, NO, GmailFake, GraphFake, ImapServer
 from .support import FdbCase
@@ -636,3 +636,110 @@ class GraphServerTests(MailServerChecks):
         fake.messages['back'] = moved
         self.assertEqual(run(), (0, 1))
         self.assertEqual(fake.messages['back']['folder'], 'inbox')
+
+
+class CloudFilingTests(MailServerChecks):
+    def setUp(self):
+        super().setUp()
+        self.request, self.sender = self.imap_broker_mail()
+        self.subject = 'Re: ' + self.request['ref']
+
+    def run_inbox(self, fake):
+        transport = 'gmail' if isinstance(fake, GmailFake) else 'graph'
+        mailsettings.save({'transport': transport, 'tenant': 'common', 'client_id': 'fake', 'email': 'avery@example.com',
+                           'sort': {'enabled': True, 'parent': 'Data brokers'}})
+        report = {}
+        fake.calls.clear()
+        with mock.patch.dict(os.environ, {'FDB_' + transport.upper() + '_ACCESS_TOKEN': 'tok'}), mock.patch.object(mailapi, 'request', side_effect=fake.request):
+            found = inbound.inbox(self.state, report=report)
+        self.kinds = [item['kind'] for item in found]
+        return report
+
+    def test_graph_follows_both_forms_of_page_link(self):
+        for form in ('key', 'plain'):
+            with self.subTest(form=form):
+                self.state.pop('read', None)
+                self.state.pop('sort_seen', None)
+                self.request['state'] = 'sent'
+                fake = GraphFake()
+                fake.page_size, fake.link_form, fake.id_end = 1, form, 'AAA='
+                root = fake._make_folder('Data brokers', None)['id']
+                fake._make_folder('Receipts', root)
+                child = fake._make_folder('acknowledged', root)['id']
+                for n in range(2):
+                    fake.add('in%d' % n, self.sender, self.subject, ACK, '<in%d>' % n)
+                    fake.add('old%d' % n, self.sender, self.subject, ACK, '<old%d>' % n, folder=child)
+                self.state['read'] = ['<old0>', '<old1>']
+                report = self.run_inbox(fake)
+                self.assertEqual((self.kinds, report['filed'], report['sort_notes']), (['received', 'received'], 2, []))
+                self.request['state'] = 'done'
+                report = self.run_inbox(fake)
+                self.assertEqual((report['filed'], report['sort_notes']), (4, []))
+                self.assertEqual(set(fake.fingerprints().values()), {'done'})
+
+    def test_a_graph_page_link_must_stay_on_microsoft_and_in_the_same_folder(self):
+        base = '/v1.0/me/mailFolders/AbC%3D/messages'
+        good = 'https://graph.microsoft.com'
+        for path in ('/v1.0/me/mailFolders/AbC=/messages', '/v1.0/me/mailFolders/AbC%3d/messages', "/v1.0/me/mailfolders('AbC=')/messages",
+                     '/v1.0/me/mailfolders(%27AbC%3D%27)/messages'):
+            self.assertEqual(cloudmail.next_page(good + path + '?$skip=1', base), path + '?$skip=1')
+        for link in ('http://graph.microsoft.com' + base, 'https://graph.microsoft.com.example.net' + base, 'https://graph.microsoft.com@example.net' + base,
+                     good + '/v1.0/me/mailFolders/Other=/messages', good + "/v1.0/me/mailfolders('Other=')/messages",
+                     good + '/v1.0/me/mailFolders/abc=/messages',  # ids differ by case
+                     good + '/v1.0/me/mailFolders/AbC=/childFolders', good + '/v1.0/users/someone/mailFolders/AbC=/messages',
+                     good + '/v1.0/me/mailFolders/AbC=%2F..%2FOther/messages', good + "/v1.0/me/mailfolders('AbC=')/../Other/messages", 7):
+            with self.subTest(link=link), self.assertRaises(errors.Oops):
+                cloudmail.next_page(link, base)
+
+    def test_folders_and_labels_named_in_other_capitals_are_used(self):
+        fake = GraphFake()
+        child = fake._make_folder('Acknowledged', fake._make_folder('DATA BROKERS', None)['id'])['id']
+        fake.add('one', self.sender, self.subject, ACK, '<one>')
+        report = self.run_inbox(fake)
+        self.assertEqual((report['filed'], report['sort_notes']), (1, []))
+        self.assertEqual([m['folder'] for m in fake.messages.values()], [child])
+        self.assertFalse([path for path in fake.calls if '+' in path], 'spaces are written %20')
+        self.request['state'] = 'done'
+        self.assertEqual(self.run_inbox(fake)['filed'], 1, 'the folder is read again on the next run')
+
+        self.state.pop('read')
+        self.request['state'] = 'sent'
+        fake = GmailFake()
+        fake.label_id('data brokers')
+        label = fake.label_id('data brokers/Acknowledged')
+        fake.add('one', self.sender, self.subject, ACK, '<one>')
+        report = self.run_inbox(fake)
+        self.assertEqual((report['filed'], report['sort_notes']), (1, []))
+        self.assertEqual(fake.messages['one']['labelIds'], {label})
+        self.request['state'] = 'done'
+        self.assertEqual(self.run_inbox(fake)['filed'], 1)
+        self.assertEqual(fake.fingerprints()['<one>'], {'Data brokers/done'})
+
+    def test_filing_stops_with_one_note_when_every_message_would_fail(self):
+        limit = b'{"error": {"errors": [{"reason": "userRateLimitExceeded"}]}}'
+        for make, needle in ((GmailFake, '/modify'), (GraphFake, '/move')):
+            for problem, said in ((mailapi.Rejected('host', 403, b''), 'setup --mail'), (mailapi.Rejected('host', 401, b''), 'setup --mail'),
+                                  (mailapi.Rejected('host', 429, b''), 'too many requests'), (mailapi.Rejected('host', 403, limit), 'too many requests'),
+                                  (mailapi.Rejected('host', 503, b''), '503'), (errors.Oops('Could not complete the request.'), 'Could not complete')):
+                with self.subTest(needle=needle, problem=str(problem)):
+                    self.state.pop('read', None)
+                    self.state.pop('sort_seen', None)
+                    fake = make()
+                    for n in range(3):
+                        fake.add('m%d' % n, self.sender, self.subject, DONE, '<%d>' % n)
+                    fake.faults[needle] = problem
+                    report = self.run_inbox(fake)
+                    self.assertEqual(len(self.kinds), 3)
+                    self.assertEqual(sum(path.endswith(needle) for path in fake.calls), 1)
+                    self.assertEqual(len(report['sort_notes']), 1)
+                    self.assertIn(said, report['sort_notes'][0])
+                    fake.faults = {}
+                    self.assertEqual(self.run_inbox(fake)['filed'], 3, 'the next run files them')
+
+    def test_one_message_that_is_gone_does_not_stop_the_others(self):
+        fake = GmailFake()
+        for n in range(2):
+            fake.add('m%d' % n, self.sender, self.subject, DONE, '<%d>' % n)
+        fake.faults['/m0/modify'] = mailapi.Rejected('host', 404, b'')
+        report = self.run_inbox(fake)
+        self.assertEqual((report['filed'], len(report['sort_notes'])), (1, 1))

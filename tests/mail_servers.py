@@ -16,9 +16,9 @@ import json
 import re
 import socket
 import threading
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
-from fuck_data_brokers import clock
+from fuck_data_brokers import clock, mailapi
 
 
 # ---------------------------------------------------------------------------
@@ -488,6 +488,8 @@ class GmailFake:
             return {'labels': [{'id': ident, 'name': name} for name, ident in self.labels.items()]}
         if split.path.endswith('/labels') and body is not None:
             name = json.loads(body)['name']
+            if name.lower() in {known.lower() for known in self.labels}:
+                raise mailapi.Rejected(self.host, 409, b'')  # Gmail tells labels apart without regard to case
             return {'id': self.label_id(name), 'name': name}
         if split.path.endswith('/modify') and body is not None:
             ident = split.path.split('/messages/')[1].split('/')[0]
@@ -528,6 +530,9 @@ class GraphFake:
         self.folders: dict[str, dict] = {'inbox': {'id': 'inbox', 'name': 'Inbox', 'parent': None},
                                          'junkemail': {'id': 'junkemail', 'name': 'Junk Email', 'parent': None}}
         self._seq = 0
+        self.page_size = 0
+        self.link_form = 'plain'
+        self.id_end = ''
         self.faults: dict[str, object] = {}
         self._counts: dict[str, int] = {}
         self.calls: list[str] = []
@@ -552,32 +557,50 @@ class GraphFake:
         return {'from': {'emailAddress': {'address': message['from']}}, 'subject': message['subject'],
                 'id': message['id'], 'internetMessageId': message['message_id'], 'receivedDateTime': message['received']}
 
+    def _page(self, path, value):
+        """One page of a list, linked to the next the way Microsoft writes such links."""
+        if not self.page_size:
+            return {'value': value}
+        split = urlsplit(path)
+        start = int(parse_qs(split.query).get('$skip', ['0'])[0])
+        page = {'value': value[start:start + self.page_size]}
+        if start + self.page_size < len(value):
+            plain = unquote(split.path)
+            if self.link_form == 'key':
+                plain = re.sub(r"/mailFolders/([^/]+)", r"/mailfolders('\1')", plain)
+            query = '&'.join(part for part in split.query.split('&') if part and not part.startswith('$skip='))
+            page['@odata.nextLink'] = 'https://' + self.host + plain + '?' + (query + '&' if query else '') + '$skip=' + str(start + self.page_size)
+        return page
+
+    def _folders(self, path, parent, query):
+        value = [{'id': f['id'], 'displayName': f['name']} for f in self.folders.values() if f['parent'] == parent]
+        wanted = re.fullmatch(r"displayName eq '(.*)'", query.get('$filter', [''])[0])
+        if wanted:
+            name = wanted.group(1).replace("''", "'").lower()
+            value = [f for f in value if f['displayName'].lower() == name]
+        return self._page(path, value)
+
     def request(self, host, path, headers, body=None, expect=(200,), raw=False, limit=0):
         self.calls.append(path)
         self._maybe_fail(path)
         split = urlsplit(path)
-        p, query = split.path, parse_qs(split.query)
+        p, query = unquote(split.path), parse_qs(split.query)
+        p = re.sub(r"/mailfolders\('([^']*)'\)", r'/mailFolders/\1', p, flags=re.I)
         if p.startswith('/v1.0/me') and p.count('/') == 2:
             return {'mail': self.address}
         if '/mailFolders/' in p and p.endswith('/messages'):
             folder = p.split('/mailFolders/')[1].split('/messages')[0]
-            value = [self._meta(m) for m in self.messages.values() if m['folder'] == folder]
-            return {'value': value}
+            return self._page(path, [self._meta(m) for m in self.messages.values() if m['folder'] == folder])
         if p.endswith('/$value'):
             ident = p.split('/messages/')[1].split('/$value')[0]
             return self.messages[ident]['raw']
         if p.endswith('/childFolders') and body is None:
-            parent = p.split('/mailFolders/')[1].split('/childFolders')[0]
-            value = [{'id': f['id'], 'displayName': f['name']} for f in self.folders.values() if f['parent'] == parent]
-            return {'value': value}
+            return self._folders(path, p.split('/mailFolders/')[1].split('/childFolders')[0], query)
         if p.endswith('/childFolders') and body is not None:
             parent = p.split('/mailFolders/')[1].split('/childFolders')[0]
             return self._make_folder(json.loads(body)['displayName'], parent)
         if p == '/v1.0/me/mailFolders' and body is None:
-            name = query.get('$filter', [''])[0]
-            value = [{'id': f['id'], 'displayName': f['name']} for f in self.folders.values()
-                     if f['parent'] is None and ("'" + f['name'].lower() + "'") in name.lower()]
-            return {'value': value}
+            return self._folders(path, None, query)
         if p == '/v1.0/me/mailFolders' and body is not None:
             return self._make_folder(json.loads(body)['displayName'], None)
         if '/messages/' in p and p.endswith('/move') and body is not None:
@@ -595,8 +618,10 @@ class GraphFake:
         raise AssertionError('unexpected Graph path ' + path)
 
     def _make_folder(self, name, parent):
+        if any(f['parent'] == parent and f['name'].lower() == name.lower() for f in self.folders.values()):
+            raise mailapi.Rejected(self.host, 409, b'')
         self._seq += 1
-        ident = 'folder_%d' % self._seq
+        ident = 'folder_%d%s' % (self._seq, self.id_end)
         self.folders[ident] = {'id': ident, 'name': name, 'parent': parent}
         return {'id': ident, 'displayName': name}
 

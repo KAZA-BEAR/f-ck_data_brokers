@@ -67,6 +67,16 @@ class Rejected(errors.Oops):
             super().__init__(service + ' refused the request (HTTP ' + str(status) + '). Check your settings and permissions.')
 
 
+def only_this_one(problem: BaseException) -> bool:
+    """Whether a refusal concerns the one message asked about, such as one deleted meanwhile. A missing permission, a
+    usage limit, a failing service or a lost connection would meet every other message too."""
+    return isinstance(problem, Rejected) and problem.status in (400, 404, 409, 410)
+
+
+def not_allowed(problem: BaseException) -> bool:
+    return isinstance(problem, Rejected) and problem.status in (401, 403) and problem.code not in USAGE_LIMITS
+
+
 @overload
 def request(host: str, path: str, headers: dict[str, str], body: bytes | None = None, expect: tuple[int, ...] = ..., raw: Literal[False] = ..., limit: int = ...) -> dict[str, Any]: ...
 @overload

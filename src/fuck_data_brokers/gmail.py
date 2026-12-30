@@ -178,15 +178,16 @@ class Gmail:
         self.labels = found
         return found
 
-    def sort_labels(self) -> list[str]:
-        parent = mailsort.config()['parent']
-        wanted = {parent + '/' + key for key in mailsort.status_keys()}
-        return [ident for name, ident in self.listed_labels().items() if name in wanted]
+    def sort_labels(self, parent: str = '') -> list[str]:
+        parent = parent or mailsort.config()['parent']
+        wanted = {(parent + '/' + key).casefold() for key in mailsort.status_keys()}
+        return [ident for name, ident in self.listed_labels().items() if name.casefold() in wanted]
 
     def ensure_label(self, name: str) -> str:
-        labels = self.listed_labels()
-        if name in labels:
-            return labels[name]
+        # Gmail holds "Done" and "done" for one label and refuses to make the second.
+        known = next((ident for shown, ident in self.listed_labels().items() if shown.casefold() == name.casefold()), '')
+        if known:
+            return known
         created = mailapi.request(self.host, self.base + '/labels', {**self.headers, 'Content-Type': 'application/json'},
                                   json.dumps({'name': name, 'labelListVisibility': 'labelShow', 'messageListVisibility': 'show'}).encode())
         ident = created.get('id')
@@ -205,8 +206,7 @@ class Gmail:
         current = mailapi.request(self.host, path + '?format=minimal', self.headers).get('labelIds') or []
         if not isinstance(current, list):
             current = []
-        status_names = {parent + '/' + key for key in mailsort.status_keys()}
-        stale = [ident for name, ident in self.listed_labels().items() if name in status_names and ident != label]
+        stale = [ident for ident in self.sort_labels(parent) if ident != label]
         add = [] if label in current else [label]
         remove = [ident for ident in ['INBOX', 'SPAM', *stale] if ident in current]
         if not add and not remove:
