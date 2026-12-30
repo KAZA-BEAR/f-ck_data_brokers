@@ -59,7 +59,21 @@ def config(settings: MailSettings | None = None) -> dict[str, Any]:
             settings = mailsettings.load()
         except errors.Oops:
             settings = {}
-    return dict(kept(settings), **{key: value for key, (_name, value) in overrides().items()})
+    try:
+        chosen = overrides()
+    except errors.Oops:
+        return dict(kept(settings), enabled=False)
+    return dict(kept(settings), **{key: value for key, (_name, value) in chosen.items()})
+
+
+def env_problem() -> str:
+    """What is wrong with FDB_SORT_FOLDER, or empty. A bad value turns sorting off for the run rather than stopping it:
+    no mail goes to a folder the person did not choose, and reading mail still works."""
+    try:
+        overrides()
+    except errors.Oops as problem:
+        return 'FDB_SORT_FOLDER is not a usable folder name (' + str(problem) + '), so sorting is off for this run.'
+    return ''
 
 
 def write_needed(settings: MailSettings | None = None) -> bool:
@@ -114,6 +128,9 @@ def status_keys() -> tuple[str, ...]:
 
 
 def status_line(settings: MailSettings | None = None) -> str:
+    problem = env_problem()
+    if problem:
+        return 'off for now: ' + problem
     now = config(settings)
     if now['enabled']:
         return 'on, into "' + now['parent'] + '" by request status (run "sort off" to change it)'

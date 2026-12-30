@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 from unittest import mock
 
-from fuck_data_brokers import cli, commands, errors, mailsettings, mailsort, prompts, storage, tracker
+from fuck_data_brokers import cli, cloudmail, commands, errors, gmail, inbound, mailsettings, mailsort, prompts, storage, tracker
 
 from .support import FdbCase
 
@@ -104,3 +104,63 @@ class SortSettingsTests(FdbCase):
             with mock.patch.object(tracker, 'routine', return_value=dict(done, filed=count)), contextlib.redirect_stdout(io.StringIO()) as out:
                 commands.do_auto(self.state, 1, False, True)
             self.assertIn(words + ' "INBOX.Data brokers" by status.', out.getvalue())
+
+
+class BadFolderTests(FdbCase):
+    def setUp(self):
+        super().setUp()
+        self.person()
+        storage.save(self.state)
+
+    def test_an_unusable_folder_turns_sorting_off_for_the_run_and_inbox_still_reads(self):
+        from .mail_servers import ImapServer
+        from .test_mail_servers import raw_mail
+        request = self.sent_request()
+        sender = self.state['brokers'][request['broker']]['email']
+        mailsettings.save({'email': 'avery@example.com', 'transport': 'smtp', 'sort': {'enabled': True, 'parent': 'Data brokers'}})
+        reply = raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<bad@x>')
+        with mock.patch.dict(os.environ, {'FDB_SORT_FOLDER': 'a/b', 'FDB_IMAP_HOST': 'imap.example.com'}), ImapServer({'INBOX': [reply]}) as server:
+            report = {}
+            found = inbound.inbox(self.state, 'app-password-for-test', server.connect, report=report)
+            self.assertEqual([item['kind'] for item in found], ['done'])
+            self.assertEqual(report.get('filed', 0), 0)
+            self.assertEqual(len(report['sort_notes']), 1, report['sort_notes'])
+            self.assertIn('FDB_SORT_FOLDER', report['sort_notes'][0])
+            self.assertEqual(server.writes(), [])
+
+    def test_status_and_sort_say_what_is_wrong(self):
+        with mock.patch.dict(os.environ, {'FDB_SORT_FOLDER': 'a/b'}):
+            self.assertIn('FDB_SORT_FOLDER', tracker.status(self.state)['auto_sort'])
+            for args in (['sort'], ['sort', 'on'], ['sort', 'off']):
+                with mock.patch.object(prompts, 'read_prompt', return_value=''), contextlib.redirect_stdout(io.StringIO()) as out:
+                    self.assertEqual(cli.main(args), 0)
+                self.assertIn('FDB_SORT_FOLDER', out.getvalue())
+            self.assertFalse(mailsort.config()['enabled'])
+        saved = Path(self.folder.name, 'mail.json')
+        self.assertFalse(saved.exists() and json.loads(saved.read_text())['sort']['enabled'], 'sort on and off were saved')
+
+    def test_sign_in_asks_for_read_only_access(self):
+        mailsettings.save({'email': 'avery@example.com', 'transport': 'smtp', 'sort': {'enabled': True}})
+        seen = {}
+
+        def form(host, path, fields):
+            seen.update(fields)
+            raise errors.Oops('stop here')
+
+        with mock.patch.dict(os.environ, {'FDB_SORT_FOLDER': 'a/b'}), mock.patch.object(cloudmail, 'form', form):
+            self.assertFalse(mailsort.write_needed())
+            with self.assertRaises(errors.Oops):
+                cloudmail.microsoft({'client_id': 'x', 'tenant': 'common'})
+        self.assertIn('Mail.Read ', seen['scope'] + ' ')
+        self.assertNotIn('Mail.ReadWrite', seen['scope'])
+        printed = []
+
+        def stop(text, **_options):
+            printed.append(text)
+            raise errors.Oops('stop here')
+
+        with mock.patch.dict(os.environ, {'FDB_SORT_FOLDER': 'a/b'}), mock.patch('builtins.print', stop):
+            with self.assertRaises(errors.Oops):
+                gmail.authorization('desktop', None)
+        self.assertIn('gmail.readonly', printed[0])
+        self.assertNotIn('gmail.modify', printed[0])

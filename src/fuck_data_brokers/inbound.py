@@ -777,7 +777,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
     sorting = mailsort.config(settings := mailsettings.load(profile))
     filing: list[tuple[Any, dict[str, Any], str, bool]] = []  # handle, item, its key in memory, whether it is in a status folder
     filed, filed_into = 0, sorting['parent']
-    sort_notes: list[str] = []
+    sort_notes: list[str] = [mailsort.env_problem()] if mailsort.env_problem() else []
     if sorting['enabled']:
         state.pop('sort_held', None)  # copies an earlier way of filing left behind; nothing is done about them now
 

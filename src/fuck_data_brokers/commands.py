@@ -646,10 +646,12 @@ def do_sort(state: State, switch: str | None = '', folder: str = '') -> None:
     saved = mailsort.kept(mailsettings.load(profile))
     if parent and not now['enabled']:
         print('Once it is on, mail is filed into "' + saved['parent'] + '".')
-    for key, (name, value) in mailsort.overrides().items():
+    for key, (name, value) in ({} if mailsort.env_problem() else mailsort.overrides()).items():
         if value != saved[key]:
             print(name + ' decides this for now. What is saved is ' + (('on' if saved[key] else 'off') if key == 'enabled' else 'the folder "' + saved[key] + '"') + '.')
-    if now['enabled']:
+    if mailsort.env_problem():
+        print(mailsort.env_problem())
+    elif now['enabled']:
         print(mailsort.oauth_note(str(settings.get('transport') or '')) or 'IMAP needs no new password, but your mail server must offer the MOVE command. Without it, mail stays where it is.')
         print('Folders are named after the request state, such as "acknowledged" or "done".')
 
