@@ -623,37 +623,58 @@ def do_inbox(state: State) -> None:
         print('\nReview your answers here, then run "send".\n  ' + pages.write_send_page(state))
 
 
-def do_sort(state: State, switch: str | None = '', folder: str = '') -> None:
-    """Turn filing of broker mail on or off, and say where things stand."""
-    profile = person.need_profile(state)
-    settings = mailsettings.load(profile)
-    if switch is None:
-        now = mailsort.config(settings)
-        print('\nBroker mail is filed by request status only if you turn this on. Right now it is ' + ('on, into "' + now['parent'] + '".' if now['enabled'] else 'off.'))
-        switch = {'y': 'on', 'n': 'off'}.get(prompts.ask('File broker mail into folders? (y/n, Enter to leave it as it is)').lower()[:1], '')
-        if switch == 'on' and not folder:
-            before = mailsort.kept(settings)['parent']
-            named = prompts.ask('Parent folder', before)
-            folder = '' if named == before else named
-    parent = folder.strip() or None
-    if switch in ('on', 'off') or parent:
-        now = mailsort.save(profile, True if switch == 'on' else False if switch == 'off' else None, parent)
-    else:
-        now = mailsort.config(settings)
+def ask_sort(settings: dict[str, Any], folder: str) -> tuple[str, str]:
+    """Ask whether filing is on, and which parent folder to use if it is being turned on."""
+    now = mailsort.config(settings)
+    print('\nBroker mail is filed by request status only if you turn this on. Right now it is ' + ('on, into "' + now['parent'] + '".' if now['enabled'] else 'off.'))
+    switch = {'y': 'on', 'n': 'off'}.get(prompts.ask('File broker mail into folders? (y/n, Enter to leave it as it is)').lower()[:1], '')
+    if switch == 'on' and not folder:
+        before = mailsort.kept(settings)['parent']
+        named = prompts.ask('Parent folder', before)
+        folder = '' if named == before else named
+    return switch, folder
+
+
+def sort_override_notes(saved: dict[str, Any]) -> None:
+    """Say when an environment variable is deciding sort for this run, and what is saved."""
+    for key, (name, value) in ({} if mailsort.env_problem() else mailsort.overrides()).items():
+        if value != saved[key]:
+            if key == 'enabled':
+                saved_as = 'on' if saved[key] else 'off'
+            else:
+                saved_as = 'the folder "' + saved[key] + '"'
+            print(name + ' decides this for now. What is saved is ' + saved_as + '.')
+
+
+def sort_report(profile: Profile, settings: dict[str, Any], switch: str, parent: str | None, now: dict[str, Any]) -> None:
+    """Say whether filing is on, and what an environment override is holding for this run."""
     print('\nSorting broker mail is ' + ('on. The next "inbox" files accepted broker answers into "' + now['parent'] + '" by status, including mail already read.' if now['enabled']
           else 'off. "inbox" only looks, and changes nothing in your mailbox.')
           + ('' if switch else ' Run "sort on" or "sort off" to change it.'))
     saved = mailsort.kept(mailsettings.load(profile))
     if parent and not now['enabled']:
         print('Once it is on, mail is filed into "' + saved['parent'] + '".')
-    for key, (name, value) in ({} if mailsort.env_problem() else mailsort.overrides()).items():
-        if value != saved[key]:
-            print(name + ' decides this for now. What is saved is ' + (('on' if saved[key] else 'off') if key == 'enabled' else 'the folder "' + saved[key] + '"') + '.')
+    sort_override_notes(saved)
     if mailsort.env_problem():
         print(mailsort.env_problem())
     elif now['enabled']:
         print(mailsort.oauth_note(str(settings.get('transport') or '')) or 'IMAP needs no new password, but your mail server must offer the MOVE command. Without it, mail stays where it is.')
         print('Folders are named after the request state, such as "acknowledged" or "done".')
+
+
+def do_sort(state: State, switch: str | None = '', folder: str = '') -> None:
+    """Turn filing of broker mail on or off, and say where things stand."""
+    profile = person.need_profile(state)
+    settings = mailsettings.load(profile)
+    if switch is None:
+        switch, folder = ask_sort(settings, folder)
+    parent = folder.strip() or None
+    if switch in ('on', 'off') or parent:
+        enabled = None if switch not in ('on', 'off') else switch == 'on'
+        now = mailsort.save(profile, enabled, parent)
+    else:
+        now = mailsort.config(settings)
+    sort_report(profile, settings, switch or '', parent, now)
 
 
 def do_telecom(state: State, text: str = '', phone: str | None = None, drop: bool = False) -> None:

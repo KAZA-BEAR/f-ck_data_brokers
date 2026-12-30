@@ -53,7 +53,7 @@ class SortSettingsTests(FdbCase):
         self.sort('on')
         self.assertEqual(self.saved(), {'sort': {'enabled': True}})
         moved = dict(self.state['profile'], email='avery.new@example.com')
-        self.assertEqual(mailsort.config(mailsettings.load(moved))['enabled'], True)
+        self.assertTrue(mailsort.config(mailsettings.load(moved))['enabled'])
         self.assertEqual(mailsettings.endpoint(moved, 'SMTP')['user'], 'avery.new@example.com')
         with mock.patch.object(prompts, 'read_prompt', return_value='y'), contextlib.redirect_stdout(io.StringIO()) as out:
             cli.main(['letters', '--limit', '1'])
@@ -92,7 +92,7 @@ class SortSettingsTests(FdbCase):
             self.assertNotIn('recognized', text)
         for text in (helps[0], readme):
             self.assertTrue('MOVE' in text and 'acknowledged' in text)
-        self.assertFalse('Data brokers/sent' in readme)
+        self.assertNotIn('Data brokers/sent', readme)
         self.assertNotIn('done, sent', helps[0])
         mailsettings.save({'transport': 'gmail', 'client_id': 'desktop', 'email': 'avery@example.com'})
         self.assertNotIn('IMAP', self.sort('on'))

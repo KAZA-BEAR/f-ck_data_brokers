@@ -30,6 +30,8 @@ if TYPE_CHECKING:
 
 
 reading_server = mailsettings.reading_server
+PEEK_BODY = '(BODY.PEEK[])'
+MAIL_IN = 'Mail in "'
 
 
 def imap_host(profile: Profile) -> str:  # the reading server is the sending server's twin: smtp.example.com, imap.example.com
@@ -537,6 +539,13 @@ def imap_sort_folder(name: str) -> str:
     return imap_quoted(imap_bare(imap_folder(name)))
 
 
+def listed_line(line: object) -> str:
+    """One LIST line as text. A name sent as a literal is put back into the quoted form the parser reads."""
+    if isinstance(line, tuple):  # a name sent as a literal
+        line = re.sub(rb'\{\d+\}$', b'', line[0]) + b'"' + re.sub(rb'([\\"])', rb'\\\1', line[1]) + b'"'
+    return line.decode('latin-1') if isinstance(line, bytes) else ''
+
+
 def listed_mailboxes(box: imaplib.IMAP4) -> tuple[str, list[str]]:
     """The server's hierarchy delimiter and the folder names it lists, still in the form IMAP uses. The delimiter is
     empty when the server says its folders cannot hold others."""
@@ -545,9 +554,7 @@ def listed_mailboxes(box: imaplib.IMAP4) -> tuple[str, list[str]]:
         raise errors.Oops('Your mailbox would not list its folders.')
     delim, flat, names = '', False, []
     for line in lines:
-        if isinstance(line, tuple):  # a name sent as a literal
-            line = re.sub(rb'\{\d+\}$', b'', line[0]) + b'"' + re.sub(rb'([\\"])', rb'\\\1', line[1]) + b'"'
-        match = re.match(r'\(([^)]*)\) (' + IMAP_STRING + r'|(?i:NIL)) (' + IMAP_STRING + r'|[^\s"]+)', line.decode('latin-1') if isinstance(line, bytes) else '')
+        match = re.match(r'\(([^)]*)\) (' + IMAP_STRING + r'|(?i:NIL)) (' + IMAP_STRING + r'|[^\s"]+)', listed_line(line))
         if not match:
             continue
         if match.group(2).upper() == 'NIL':
@@ -612,7 +619,7 @@ def imap_uid_in(blob: object) -> str:
 def imap_body(box: imaplib.IMAP4, uid: str) -> tuple[bytes | None, str]:
     """The text of the message with this UID, and the UID again when the server confirms it is that message. A server
     that leaves the UID out of its answer still has the message read, but it is not filed."""
-    found = imap_fetched(box.uid('FETCH', uid, '(BODY.PEEK[])')[1])
+    found = imap_fetched(box.uid('FETCH', uid, PEEK_BODY)[1])
     for said, raw in found:
         if imap_uid_in(said) == uid:
             return raw, uid
@@ -640,6 +647,25 @@ def imap_offers(box: imaplib.IMAP4) -> set[str]:
     return {word.upper() for item in data or () if isinstance(item, bytes) for word in item.decode('ascii', 'replace').split()}
 
 
+def imap_namespace(box: imaplib.IMAP4, delim: str) -> tuple[bool, str, str]:
+    """Whether NAMESPACE named a personal root, that root, and the delimiter it uses."""
+    try:
+        status, data = box.namespace()
+    except Exception as problem:
+        if connection_gone(problem):
+            raise
+        status, data = 'NO', []
+    said = data[0].decode('latin-1') if status == 'OK' and data and isinstance(data[0], bytes) else ''
+    match = re.match(r'\s*\(\s*\(\s*(' + IMAP_STRING + r')\s+(' + IMAP_STRING + r'|(?i:NIL))', said)
+    if not match or not re.fullmatch(r'[ -~]*', imap_bare(match.group(1))):
+        return False, '', delim
+    root = decode_mailbox(imap_bare(match.group(1)))
+    delim = '' if match.group(2).upper() == 'NIL' else imap_bare(match.group(2)) or delim
+    if root and delim and not root.endswith(delim):
+        root += delim
+    return True, root, delim
+
+
 def imap_root(box: imaplib.IMAP4, offers: set[str], parent: str, delim: str, listed: Iterable[str]) -> tuple[str, str]:
     """Where the parent folder goes and what separates folder levels there. Some servers keep every folder under INBOX,
     as "INBOX.Sent". NAMESPACE (RFC 2342) says so; without it, a mailbox whose every other folder is under "INBOX." is
@@ -647,19 +673,7 @@ def imap_root(box: imaplib.IMAP4, offers: set[str], parent: str, delim: str, lis
     names = [mailbox_key(wire) for wire in listed]
     root, told = '', False
     if offers & {'NAMESPACE', 'IMAP4REV2'}:
-        try:
-            status, data = box.namespace()
-        except Exception as problem:
-            if connection_gone(problem):
-                raise
-            status, data = 'NO', []
-        said = data[0].decode('latin-1') if status == 'OK' and data and isinstance(data[0], bytes) else ''
-        match = re.match(r'\s*\(\s*\(\s*(' + IMAP_STRING + r')\s+(' + IMAP_STRING + r'|(?i:NIL))', said)
-        if match and re.fullmatch(r'[ -~]*', imap_bare(match.group(1))):
-            told, root = True, decode_mailbox(imap_bare(match.group(1)))
-            delim = '' if match.group(2).upper() == 'NIL' else imap_bare(match.group(2)) or delim
-            if root and delim and not root.endswith(delim):
-                root += delim
+        told, root, delim = imap_namespace(box, delim)
     if not delim:
         return '', ''
     below = 'INBOX' + delim
@@ -919,7 +933,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                 else:
                     memory = mailsort.Memory(state, settings['transport'] + ' ' + profile['email'])
 
-                    def for_filing(memory, key, mark, ident, download):
+                    def for_filing(memory, key, ident, download):
                         """A download made only to file a message. One that cannot be had is passed over: a message gone
                         meanwhile for this run, one too large or unreadable for good, since it will not change."""
                         def fetch():
@@ -940,9 +954,8 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                     finished = True  # from here on the replies are kept, whatever sorting runs into
                     try:
                         for *head, download, provider_id in client.filed_messages(first - clock.DAY):
-                            mark = mailsort.digest(addresses.sender(head[0]), head[1], str(head[2] or '').strip())
-                            look(memory, provider_id, head, for_filing(memory, provider_id, mark, str(head[2] or '').strip(), download), provider_id, inside=True)
-                        later[:] = [entry[:4] + (for_filing(memory, entry[0], entry[1], entry[2], entry[4]),) + entry[5:] for entry in later]
+                            look(memory, provider_id, head, for_filing(memory, provider_id, str(head[2] or '').strip(), download), provider_id, inside=True)
+                        later[:] = [entry[:4] + (for_filing(memory, entry[0], entry[2], entry[4]),) + entry[5:] for entry in later]
                         settle(memory)
                         if memory.whole:
                             memory.remember_gone(read_before)
@@ -1026,7 +1039,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                 for entry in wanted:
                     if not memory:
                         pick, number = entry
-                        raw = next((item[1] for item in box.fetch(number, '(BODY.PEEK[])')[1] if isinstance(item, tuple)), None)
+                        raw = next((item[1] for item in box.fetch(number, PEEK_BODY)[1] if isinstance(item, tuple)), None)
                         if raw is not None:
                             consume(pick, raw)
                         continue
@@ -1035,7 +1048,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
 
                     def download(handle=handle, number=number):
                         if not handle[1]:
-                            return next((item[1] for item in box.fetch(number, '(BODY.PEEK[])')[1] if isinstance(item, tuple)), None)
+                            return next((item[1] for item in box.fetch(number, PEEK_BODY)[1] if isinstance(item, tuple)), None)
                         # By UID, so the text read is that of the message filed, whatever else left the folder meanwhile.
                         raw, handle[1] = imap_body(box, handle[1])
                         return raw
@@ -1059,7 +1072,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                         if connection_gone(problem):
                             raise
                         memory.whole = False
-                        note('Mail in "' + addresses.printable(plain_mailbox(wire)) + '" could not be read for filing: ' + sort_trouble(problem))
+                        note(MAIL_IN + addresses.printable(plain_mailbox(wire)) + '" could not be read for filing: ' + sort_trouble(problem))
 
             def file_all(memory, offers, root, delim, is_status, made):
                 nonlocal filed
@@ -1100,7 +1113,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                     except Exception as problem:
                         if connection_gone(problem):
                             raise
-                        note('Mail in "' + shown + '" was not filed: ' + sort_trouble(problem))
+                        note(MAIL_IN + shown + '" was not filed: ' + sort_trouble(problem))
                         continue
                     for uid, (dest, key) in ready.items():
                         if uid not in present:
@@ -1153,7 +1166,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                                 if connection_gone(problem):
                                     raise
                                 memory.whole = False
-                                note('Mail in "' + addresses.printable(key) + '" could not be read for filing: ' + sort_trouble(problem))
+                                note(MAIL_IN + addresses.printable(key) + '" could not be read for filing: ' + sort_trouble(problem))
                         look_back(memory, is_status)
                         settle(memory)
                         file_all(memory, offers, root, delim, is_status, {mailbox_key(wire) for wire in listed})

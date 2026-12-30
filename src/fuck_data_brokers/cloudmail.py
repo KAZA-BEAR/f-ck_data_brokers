@@ -58,6 +58,7 @@ def microsoft(settings: MailSettings, refresh: str | None = None) -> dict[str, A
 
 
 GRAPH_HOST = 'graph.microsoft.com'
+GRAPH_MESSAGE = '/v1.0/me/messages/'
 # One folder's list, in either way Microsoft writes it: /mailFolders/ID/messages or /mailfolders('ID')/messages.
 GRAPH_LIST = re.compile(r"/v1\.0/me/mailfolders(?:/([^/]+)|\((?:'|%27)([^/()]+?)(?:'|%27)\))/(messages|childfolders)", re.I)
 
@@ -84,6 +85,16 @@ def next_page(link: object, base: str) -> str:
     if page is None or page.scheme != 'https' or page.netloc != GRAPH_HOST or place is None or place != graph_place(base):
         raise errors.Oops('Unexpected Microsoft Graph page link. Stopped reading mail.')
     return page.path + '?' + page.query
+
+
+def graph_arrived(item: dict[str, Any]) -> tuple[str, str | None, str | None, float]:
+    """Sender, subject, Message-ID and arrival time from one Graph list item."""
+    sender = ((item.get('from') or {}).get('emailAddress') or {}).get('address', '')
+    stamp = re.sub(r'\.\d+(?=[Z+-])', '', item['receivedDateTime'])
+    date = datetime.datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+    if date.tzinfo is None:
+        raise ValueError()
+    return sender, item.get('subject'), item.get('internetMessageId'), date.timestamp()
 
 
 def graph_query(since: float) -> str:
@@ -131,7 +142,7 @@ class Graph:
                 self.listed_under.setdefault(item[6], set()).add(folder)
                 yield item
 
-    def in_place(self, message_id: str, parent: str, leaf: str) -> bool:
+    def in_place(self, message_id: str, _parent: str, leaf: str) -> bool:
         """Whether the message already sits in this status folder, as its own listing showed."""
         folders = self.listed_under.get(message_id, set())
         return len(folders) == 1 and next(iter(folders)) in self.sort_paths.get(leaf, ())
@@ -152,14 +163,9 @@ class Graph:
             if not isinstance(page.get('value'), list):
                 raise errors.Oops('Microsoft Graph returned no message list.')
             for item in page['value']:
-                sender = ((item.get('from') or {}).get('emailAddress') or {}).get('address', '')
-                stamp = re.sub(r'\.\d+(?=Z|[+-])', '', item['receivedDateTime'])
-                date = datetime.datetime.fromisoformat(stamp.replace('Z', '+00:00'))
-                if date.tzinfo is None:
-                    raise ValueError()
-                arrived = date.timestamp()
-                url = '/v1.0/me/messages/' + mailapi.message_id(item['id']) + '/$value'
-                yield (sender, item.get('subject'), item.get('internetMessageId'), arrived, '',
+                sender, subject, ident, arrived = graph_arrived(item)
+                url = GRAPH_MESSAGE + mailapi.message_id(item['id']) + '/$value'
+                yield (sender, subject, ident, arrived, '',
                        lambda url=url: mailapi.request(self.host, url, self.headers, raw=True, limit=16 * 1024 * 1024), item['id'])
             link = page.get('@odata.nextLink')
             if not link:
@@ -230,11 +236,11 @@ class Graph:
         """Move one message into the status folder. Returns whether the message moved."""
         root = self.ensure_folder(parent)
         dest = self.ensure_folder(leaf, root)
-        current = mailapi.request(self.host, '/v1.0/me/messages/' + mailapi.message_id(message_id) + '?$select=parentFolderId', self.headers)
+        current = mailapi.request(self.host, GRAPH_MESSAGE + mailapi.message_id(message_id) + '?$select=parentFolderId', self.headers)
         self.moved_to = message_id
         if current.get('parentFolderId') == dest:
             return False
-        moved = mailapi.request(self.host, '/v1.0/me/messages/' + mailapi.message_id(message_id) + '/move',
+        moved = mailapi.request(self.host, GRAPH_MESSAGE + mailapi.message_id(message_id) + '/move',
                                 self.json_headers(), json.dumps({'destinationId': dest}).encode(), expect=(200, 201))
         now = moved.get('id')
         self.moved_to = now if isinstance(now, str) else ''

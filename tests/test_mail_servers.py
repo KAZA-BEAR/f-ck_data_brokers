@@ -40,15 +40,16 @@ class MailServerChecks(FdbCase):
         for digest, places in after.items():
             self.assertEqual(len(places), 1, 'a message is in more than one place: ' + str(places))
 
-    def imap_broker_mail(self):
-        request = self.sent_request()
-        sender = self.state['brokers'][request['broker']]['email']
-        return request, sender
+
+def imap_broker_mail(case):
+    request = case.sent_request()
+    sender = case.state['brokers'][request['broker']]['email']
+    return request, sender
 
 
 class ImapServerTests(MailServerChecks):
     def test_an_accepted_answer_is_moved_and_everything_else_is_left_untouched(self):
-        request, sender = self.imap_broker_mail()
+        request, sender = imap_broker_mail(self)
         self.enable()
         os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
         with ImapServer({
@@ -69,7 +70,7 @@ class ImapServerTests(MailServerChecks):
             self.assert_each_message_intact(before, server.fingerprints())
 
     def test_with_sort_off_the_run_sends_no_write_and_still_reads_the_reply(self):
-        request, sender = self.imap_broker_mail()
+        request, sender = imap_broker_mail(self)
         os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
         with ImapServer({
             'INBOX': [raw_mail(sender, 'Re: ' + request['ref'], 'We have deleted your data.', '<off@x>')],
@@ -96,7 +97,7 @@ class ImapServerTests(MailServerChecks):
             ])
 
     def test_a_second_run_moves_nothing_more_and_downloads_no_message_again(self):
-        request, sender = self.imap_broker_mail()
+        request, sender = imap_broker_mail(self)
         self.enable()
         os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
         with ImapServer({
@@ -113,7 +114,7 @@ class ImapServerTests(MailServerChecks):
             self.assertEqual(list(server.boxes['Data brokers/done']), moved)
 
     def test_a_reply_in_the_junk_folder_is_read_and_filed(self):
-        request, sender = self.imap_broker_mail()
+        request, sender = imap_broker_mail(self)
         self.enable()
         os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
         with ImapServer({
@@ -132,7 +133,7 @@ class ImapServerTests(MailServerChecks):
 class MoveOnlyTests(MailServerChecks):
     def setUp(self):
         super().setUp()
-        self.request, self.sender = self.imap_broker_mail()
+        self.request, self.sender = imap_broker_mail(self)
         self.enable()
         os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
         self.done = raw_mail(self.sender, 'Re: ' + self.request['ref'], 'We have deleted your data.', '<done@x>')
@@ -242,7 +243,7 @@ LINK = 'Please click the link below to verify your email address and confirm you
 class KeepRepliesTests(MailServerChecks):
     def setUp(self):
         super().setUp()
-        self.request, self.sender = self.imap_broker_mail()
+        self.request, self.sender = imap_broker_mail(self)
         self.enable()
         os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
         self.link = self.mail(LINK, '<link@x>')
@@ -336,7 +337,7 @@ ACK = 'We received your request.'
 class ExactMessageTests(MailServerChecks):
     def setUp(self):
         super().setUp()
-        self.request, self.sender = self.imap_broker_mail()
+        self.request, self.sender = imap_broker_mail(self)
         self.enable()
         os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
         self.subject = 'Re: ' + self.request['ref']
@@ -460,7 +461,7 @@ class ExactMessageTests(MailServerChecks):
 class WaitingAnswerTests(MailServerChecks):
     def setUp(self):
         super().setUp()
-        self.request, self.sender = self.imap_broker_mail()
+        self.request, self.sender = imap_broker_mail(self)
         self.enable()
         os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
         self.server = ImapServer({'INBOX': []}).__enter__()
@@ -756,7 +757,7 @@ class GraphServerTests(MailServerChecks):
 class CloudFilingTests(MailServerChecks):
     def setUp(self):
         super().setUp()
-        self.request, self.sender = self.imap_broker_mail()
+        self.request, self.sender = imap_broker_mail(self)
         self.subject = 'Re: ' + self.request['ref']
 
     def run_inbox(self, fake):
@@ -863,7 +864,7 @@ class CloudFilingTests(MailServerChecks):
 class ImapFolderTests(MailServerChecks):
     def setUp(self):
         super().setUp()
-        self.request, self.sender = self.imap_broker_mail()
+        self.request, self.sender = imap_broker_mail(self)
         self.enable()
         os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
         self.ack = raw_mail(self.sender, 'Re: ' + self.request['ref'], ACK, '<ack@x>')

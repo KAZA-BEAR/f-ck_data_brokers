@@ -18,6 +18,9 @@ from typing import TYPE_CHECKING, Any
 from . import errors, mailapi, mailsort
 from .shapes import MailItem, MailSettings
 
+MESSAGES = '/messages/'
+JSON = 'application/json'
+
 
 if TYPE_CHECKING:
     from email.message import EmailMessage
@@ -155,7 +158,7 @@ class Gmail:
             while True:
                 page = mailapi.request(self.host, self.base + '/messages?' + urlencode(query), self.headers)
                 for item in page.get('messages', []):
-                    path = self.base + '/messages/' + mailapi.message_id(item['id'])
+                    path = self.base + MESSAGES + mailapi.message_id(item['id'])
                     head = mailapi.request(self.host, path + '?' + metadata, self.headers)
                     fields = {entry['name'].lower(): entry['value'] for entry in head['payload']['headers']}
                     thread = ' '.join(entry['value'] for entry in head['payload']['headers'] if entry['name'].lower() in ('in-reply-to', 'references'))
@@ -170,7 +173,7 @@ class Gmail:
                 visited.add(token)
                 query['pageToken'] = token
 
-    def in_place(self, message_id: str, parent: str, leaf: str) -> bool:
+    def in_place(self, message_id: str, _parent: str, leaf: str) -> bool:
         """Whether the message already carries this status label and no other, as its own listing showed."""
         known = {ident: name for name, ident in (self.labels or {}).items()}
         leaves = {known.get(ident, '').rsplit('/', 1)[-1].casefold() for ident in self.listed_under.get(message_id, ())}
@@ -197,7 +200,7 @@ class Gmail:
         known = next((ident for shown, ident in self.listed_labels().items() if shown.casefold() == name.casefold()), '')
         if known:
             return known
-        created = mailapi.request(self.host, self.base + '/labels', {**self.headers, 'Content-Type': 'application/json'},
+        created = mailapi.request(self.host, self.base + '/labels', {**self.headers, 'Content-Type': JSON},
                                   json.dumps({'name': name, 'labelListVisibility': 'labelShow', 'messageListVisibility': 'show'}).encode())
         ident = created.get('id')
         if not isinstance(ident, str) or not ident:
@@ -211,7 +214,7 @@ class Gmail:
         self.moved_to = message_id
         self.ensure_label(parent)
         label = self.ensure_label(parent + '/' + leaf)
-        path = self.base + '/messages/' + mailapi.message_id(message_id)
+        path = self.base + MESSAGES + mailapi.message_id(message_id)
         current = mailapi.request(self.host, path + '?format=minimal', self.headers).get('labelIds') or []
         if not isinstance(current, list):
             current = []
@@ -221,6 +224,6 @@ class Gmail:
         if not add and not remove:
             return False
         mailapi.request(self.host, path + '/modify',
-                        {**self.headers, 'Content-Type': 'application/json'},
+                        {**self.headers, 'Content-Type': JSON},
                         json.dumps({'addLabelIds': add, 'removeLabelIds': remove}).encode())
         return True
