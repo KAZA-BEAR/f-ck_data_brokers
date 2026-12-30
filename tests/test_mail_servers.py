@@ -1080,3 +1080,81 @@ class OneDownloadTests(CloudFilingTests):
                 fake.faults = {}
                 self.run_inbox(fake)
                 self.assertEqual(self.downloads(fake, big), 1, 'it is tried again, in case it comes back')
+
+
+class GoneMessageIdTests(ExactMessageTests):
+    """A Message-ID whose message is gone stays known, so a later message that reuses it is never filed."""
+
+    def test_a_reused_id_after_the_filed_message_is_gone_is_not_filed(self):
+        server = self.server({'INBOX': [self.mail(ACK)]})
+        self.assertEqual(self.run_inbox(server), (['received'], 1))
+        server.boxes['Data brokers/acknowledged'].clear()  # the person deletes it
+        self.assertEqual(self.run_inbox(server), ([], 0))
+        later = self.mail(DONE)
+        server._add('INBOX', later)
+        self.request['state'] = 'acknowledged'
+        self.assertEqual(self.run_inbox(server), ([], 0))
+        self.assertEqual(server.contents('INBOX'), [later])
+
+    def test_a_reused_id_after_an_unfiled_message_is_gone_is_not_filed(self):
+        server = self.server({'INBOX': [self.mail(LINK)]})
+        self.assertEqual(self.run_inbox(server), (['click_link'], 0))
+        server.boxes['INBOX'].clear()
+        self.assertEqual(self.run_inbox(server), ([], 0))
+        later = self.mail(DONE)
+        server._add('INBOX', later)
+        self.assertEqual(self.run_inbox(server), ([], 0))
+        self.assertEqual(server.contents('INBOX'), [later])
+
+    def test_an_id_read_before_sorting_whose_message_is_gone_is_not_reused(self):
+        server = self.server({'INBOX': []})
+        self.state['read'] = ['<one@x>']
+        self.assertEqual(self.run_inbox(server), ([], 0))
+        later = self.mail(DONE)
+        server._add('INBOX', later)
+        self.assertEqual(self.run_inbox(server), ([], 0))
+        self.assertEqual(server.contents('INBOX'), [later])
+
+    def test_the_same_message_under_a_new_number_is_still_recognized(self):
+        raw = self.mail(ACK)
+        server = self.server({'INBOX': [raw]})
+        self.assertEqual(self.run_inbox(server), (['received'], 1))
+        server.boxes['Data brokers/acknowledged'].clear()
+        server._add('Data brokers/acknowledged', raw)  # the server renumbered the folder
+        self.request['state'] = 'done'
+        self.run_inbox(server)
+        self.run_inbox(server)
+        self.assertEqual(server.contents('Data brokers/done'), [raw])
+
+    def test_ids_no_longer_read_are_forgotten(self):
+        server = self.server({'INBOX': [self.mail(ACK)]})
+        self.run_inbox(server)
+        self.assertEqual(len(self.state['sort_seen']['ids']), 1)
+        server.boxes['Data brokers/acknowledged'].clear()
+        self.state['read'] = []
+        self.run_inbox(server)
+        self.assertEqual(self.state['sort_seen']['ids'], {})
+
+    def test_gmail_and_graph_keep_the_ids_of_messages_that_are_gone(self):
+        for make in (GmailFake, GraphFake):
+            with self.subTest(provider=make.__name__):
+                self.state.pop('read', None)
+                self.state.pop('sort_seen', None)
+                self.request['state'] = 'sent'
+                transport = 'gmail' if make is GmailFake else 'graph'
+                mailsettings.save({'transport': transport, 'tenant': 'common', 'client_id': 'fake', 'email': 'avery@example.com',
+                                   'sort': {'enabled': True, 'parent': 'Data brokers'}})
+                fake = make()
+                fake.add('one', self.sender, self.subject, ACK, '<one>')
+
+                def run():
+                    report = {}
+                    with mock.patch.dict(os.environ, {'FDB_' + transport.upper() + '_ACCESS_TOKEN': 'tok'}), mock.patch.object(mailapi, 'request', side_effect=fake.request):
+                        inbound.inbox(self.state, report=report)
+                    return report['filed']
+                self.assertEqual(run(), 1)
+                fake.messages.clear()
+                self.assertEqual(run(), 0)
+                fake.add('two', self.sender, self.subject, DONE, '<one>')
+                self.assertEqual(run(), 0)
+                self.assertEqual(list(fake.fingerprints().values()), [{'INBOX'}] if make is GmailFake else ['Inbox'])

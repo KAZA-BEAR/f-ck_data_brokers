@@ -843,6 +843,8 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
         """One listed message while sorting is on. New mail is read at once; mail read before waits in `later`."""
         sender, subject, ident, arrived, thread = head
         ident = str(ident or '').strip()
+        if ident:
+            memory.ids_listed.add(mailsort.digest(ident))
         if key in memory.listed:
             return  # Gmail lists a message under each of its labels; the inbox comes first
         try:  # header lines no parser takes are passed over here too
@@ -874,6 +876,8 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
             remember(handle, key, memory.put(key, mark, ident, found, raw), inside)
         elif key:  # no Message-ID, and read before sorting knew it
             later.append((key, mark, ident, pick, lambda: raw, handle, inside))
+        elif key and memory.reused(ident, raw):
+            memory.put(key, mark, ident, None)  # another message under an ID sorting saw before: never filed
 
     def settle(memory):
         """Decide about mail read earlier. Each unknown message is downloaded and its sender checked."""
@@ -897,7 +901,8 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
             counts[entry[2]] = counts.get(entry[2], 0) + 1
         for key, mark, ident, pick, raw, handle, inside in rest:
             # Another message stands for this Message-ID, or several could: which one was read is unknown, so none moves.
-            twice = bool(ident) and (memory.claimed(ident) or counts[ident] > 1 or ident not in read_before)
+            # Nor does one whose ID a message that is gone already used for something else.
+            twice = bool(ident) and (memory.claimed(ident) or counts[ident] > 1 or ident not in read_before or memory.reused(ident, raw))
             found = already_read(pick, raw) if pick and not twice else None
             remember(handle, key, memory.put(key, mark, ident, found, raw), inside)
 
@@ -941,6 +946,8 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                             look(memory, provider_id, head, for_filing(memory, provider_id, mark, str(head[2] or '').strip(), download), provider_id, inside=True)
                         later[:] = [entry[:4] + (for_filing(memory, entry[0], entry[1], entry[2], entry[4]),) + entry[5:] for entry in later]
                         settle(memory)
+                        if memory.whole:
+                            memory.remember_gone(read_before)
                         for provider_id, item, key, inside in filing:
                             leaf = mailsort.status_folder(state, item) if mailsort.to_file(item, inside) else ''
                             if not leaf or inside and client.in_place(provider_id, sorting['parent'], leaf):
@@ -1152,6 +1159,8 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                         look_back(memory, is_status)
                         settle(memory)
                         file_all(memory, offers, root, delim, is_status, {mailbox_key(wire) for wire in listed})
+                        if memory.whole:
+                            memory.remember_gone(read_before)
                         memory.prune()
                 except Exception as problem:
                     gone = connection_gone(problem)
@@ -1175,6 +1184,10 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
         raise errors.Oops('Your mailbox said no (' + str(problem)[:120] + '). It wants an app password, and mail-app access (IMAP) switched on in your email settings.')
     finally:  # mail already acted on stays recorded when a run stops partway; read again, a refusal would count twice
         state['read'] = sorted(seen)
+        kept = state.get('sort_seen')
+        if isinstance(kept, dict) and isinstance(kept.get('ids'), dict):
+            kept_ids = {mailsort.digest(ident) for ident in seen}
+            kept['ids'] = {key: value for key, value in kept['ids'].items() if key in kept_ids}
         if not finished:  # the caller never gets the list, and no later run reads this mail again
             set_aside(state, out)
     if report is not None:

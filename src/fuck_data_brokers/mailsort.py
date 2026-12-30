@@ -7,6 +7,7 @@ import email.policy
 import hashlib
 import os
 import re
+from collections.abc import Iterable
 from typing import Any
 
 from . import errors, mailsettings, tracker
@@ -178,6 +179,8 @@ class Memory:
         for part in ('mail', 'filed', 'unreadable'):
             old = kept.get(part)
             kept[part] = {key: value for key, value in old.items() if isinstance(value, dict)} if isinstance(old, dict) else {}
+        old_ids = kept.get('ids')
+        kept['ids'] = {key: value for key, value in old_ids.items() if isinstance(value, str)} if isinstance(old_ids, dict) else {}
         state['sort_seen'] = kept
         self.mail: dict[str, dict[str, Any]] = kept['mail']
         self.filed: dict[str, dict[str, Any]] = kept['filed']  # by content, since a move can change the name
@@ -185,6 +188,10 @@ class Memory:
         self.listed: set[str] = set()
         self.taken: set[str] = set()  # Message-IDs some message already stands for
         self.unreadable: dict[str, dict[str, Any]] = kept['unreadable']  # messages too large or unreadable, by id
+        # Every Message-ID sorting has seen, tied to what that message said. Kept after the message is gone, so a later
+        # message reusing the ID is known to be another one. An empty value means the message was never seen by sorting.
+        self.ids: dict[str, str] = kept['ids']
+        self.ids_listed: set[str] = set()
         self.fresh: set[str] = set()
         self.whole = True  # whether every folder was listed in full
 
@@ -199,6 +206,9 @@ class Memory:
     def put(self, key: str, mark: str, ident: str, item: dict[str, Any] | None, raw: bytes = b'') -> dict[str, Any]:
         entry: dict[str, Any] = {'mark': mark, 'id': digest(ident)}
         self.taken.add(entry['id'])
+        if ident and raw:
+            self.ids.setdefault(entry['id'], content_print(raw))
+            self.ids_listed.add(entry['id'])
         if item and may_file(item):
             entry.update(ref=item['ref'], kind=item.get('kind'), print=content_print(raw))
         if key:
@@ -211,6 +221,18 @@ class Memory:
 
     def claimed(self, ident: str) -> bool:
         return digest(ident) in self.taken or self.was_filed(ident)
+
+    def reused(self, ident: str, raw: bytes) -> bool:
+        """Whether a message sorting saw before under this Message-ID said something else, so this is another message."""
+        known = self.ids.get(digest(ident)) if ident else None
+        return known is not None and known != content_print(raw)
+
+    def remember_gone(self, read: Iterable[str]) -> None:
+        """IDs read before that no listed message carries: their messages are gone, and whatever they said is unknown."""
+        for ident in read:
+            key = digest(ident)
+            if key not in self.ids_listed:
+                self.ids.setdefault(key, '')
 
     def again(self, key: str, mark: str, ident: str, raw: bytes, inside: bool) -> dict[str, Any] | None:
         """A message filed before and met under a new name. Outside the status folders the person put it there, and
