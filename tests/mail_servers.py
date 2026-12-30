@@ -43,13 +43,14 @@ class ImapServer:
     """A minimal IMAP4 server for exactly the commands ``inbound`` sends, with fault injection per command."""
 
     def __init__(self, folders, delimiter='/', validity=1, capabilities=('IMAP4REV1', 'MOVE', 'UIDPLUS'),
-                 junk=('Junk',), readonly_boxes=(), before_login=('IMAP4REV1',), uid_last=False, no_uid=False):
+                 junk=('Junk',), readonly_boxes=(), before_login=('IMAP4REV1',), uid_last=False, no_uid=False, copyuid=True):
         self.delimiter = delimiter
         self.validity = validity
         self.capabilities = tuple(capabilities)
         self.before_login = tuple(before_login)  # many servers name MOVE only once you are signed in
         self.uid_last = uid_last  # UID and INTERNALDATE after the literal, as RFC 3501 allows
         self.no_uid = no_uid
+        self.copyuid = copyuid
         self.junk = set(junk)
         self.readonly_boxes = set(readonly_boxes)
         self.boxes: dict[str, list[Message]] = {}
@@ -106,6 +107,11 @@ class ImapServer:
             if message.uid == uid:
                 return index + 1, message
         return 0, None
+
+    def by_hand(self, source, dest, raw):
+        """The person drags a message to another folder in their mail app."""
+        self.boxes[source].remove(next(m for m in self.boxes[source] if m.raw == raw))
+        self._add(dest, raw)
 
     def contents(self, name):
         return [message.raw for message in self.boxes.get(name, [])]
@@ -320,7 +326,9 @@ class ImapServer:
                 return
             new = self._add(dest, message.raw)
             if sub == 'MOVE':
-                self._send(conn, '* OK [COPYUID %d %d %d] moved\r\n* %d EXPUNGE\r\n' % (self.validity, message.uid, new, seq))
+                if self.copyuid:
+                    self._send(conn, '* OK [COPYUID %d %d %d] moved\r\n' % (self.validity, message.uid, new))
+                self._send(conn, '* %d EXPUNGE\r\n' % seq)
                 messages.remove(message)
             self._send(conn, '%s OK %s done\r\n' % (tag, sub))
             return

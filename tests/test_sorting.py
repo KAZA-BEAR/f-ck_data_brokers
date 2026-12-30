@@ -72,6 +72,8 @@ class SortTests(FdbCase):
             def response(self, code):
                 if code == 'UIDVALIDITY':
                     return 'OK', [state['validity']]
+                if code == 'COPYUID':
+                    return code, [state.pop('copyuid', None)]
                 return 'OK', [None]
 
             def list(self):
@@ -130,6 +132,7 @@ class SortTests(FdbCase):
                     if seq:
                         raw, kept = take(self.here, seq)
                         place(args[0], raw, kept)
+                        state['copyuid'] = b' '.join((state['validity'], uid, kept))
                     return 'OK', [None]
                 raise AssertionError(command + ' must not run')
 

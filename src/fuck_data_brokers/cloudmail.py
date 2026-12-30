@@ -69,6 +69,7 @@ class Graph:
         me = mailapi.request(self.host, '/v1.0/me?$select=mail,userPrincipalName', self.headers)
         self.address: str | None = me.get('mail') or me.get('userPrincipalName')
         self.folders_by_name: dict[str, str] = {}
+        self.moved_to = ''  # the id the last message filed has now: Graph gives a moved message a new one
 
     def send(self, message: EmailMessage) -> None:
         data = base64.b64encode(message.as_bytes(policy=email.policy.SMTP))
@@ -214,10 +215,13 @@ class Graph:
         root = self.ensure_folder(parent)
         dest = self.ensure_folder(leaf, root)
         current = mailapi.request(self.host, '/v1.0/me/messages/' + mailapi.message_id(message_id) + '?$select=parentFolderId', self.headers)
+        self.moved_to = message_id
         if current.get('parentFolderId') == dest:
             return False
-        mailapi.request(self.host, '/v1.0/me/messages/' + mailapi.message_id(message_id) + '/move',
-                        self.json_headers(), json.dumps({'destinationId': dest}).encode(), expect=(200, 201))
+        moved = mailapi.request(self.host, '/v1.0/me/messages/' + mailapi.message_id(message_id) + '/move',
+                                self.json_headers(), json.dumps({'destinationId': dest}).encode(), expect=(200, 201))
+        now = moved.get('id')
+        self.moved_to = now if isinstance(now, str) else ''
         return True
 
 

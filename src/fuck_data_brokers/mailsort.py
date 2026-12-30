@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import email
+import email.policy
+import hashlib
 import os
 import re
 from typing import Any
@@ -109,3 +112,113 @@ def oauth_note(transport: str) -> str:
     if transport == 'graph':
         return 'Microsoft sign-in must include Mail.ReadWrite. Run "setup --mail graph" again so Microsoft asks for it. Add that permission on your app registration too.'
     return ''
+
+
+def digest(*parts: object) -> str:
+    return hashlib.sha256('\0'.join(str(part or '') for part in parts).encode('utf-8', 'replace')).hexdigest()[:20]
+
+
+def content_print(raw: bytes) -> str:
+    """What a message says, to know it again after a move gave it a new number. Headers a server adds on the way are
+    left out; everything the reading goes by is in."""
+    try:
+        message = email.message_from_bytes(raw, policy=email.policy.default)
+        heads = [' '.join(str(value).split()) for name in ('From', 'Date', 'Subject', 'Message-ID', 'In-Reply-To', 'References', 'Authentication-Results')
+                 for value in message.get_all(name, ())]
+    except Exception:
+        heads = []
+    body = re.split(rb'\r?\n\r?\n', raw, maxsplit=1)[-1].replace(b'\r\n', b'\n').strip()
+    return digest(*heads, hashlib.sha256(body).hexdigest())
+
+
+class Memory:
+    """What sorting knows about each exact message, by the name the mailbox itself gives it: an IMAP folder, UIDVALIDITY
+    and UID, or the provider's own id. Never by Message-ID, which whoever writes a mail chooses."""
+
+    def __init__(self, state: State, mailbox: str) -> None:
+        state.pop('sort_mail', None)  # kept by Message-ID once, so not to be trusted
+        saved = state.get('sort_seen')
+        owner = digest(mailbox.lower())
+        kept: dict[str, Any] = saved if isinstance(saved, dict) and saved.get('mailbox') == owner else {'mailbox': owner}
+        for part in ('mail', 'filed'):
+            old = kept.get(part)
+            kept[part] = {key: value for key, value in old.items() if isinstance(value, dict)} if isinstance(old, dict) else {}
+        state['sort_seen'] = kept
+        self.mail: dict[str, dict[str, Any]] = kept['mail']
+        self.filed: dict[str, dict[str, Any]] = kept['filed']  # by content, since a move can change the name
+        self.filed_ids = {record.get('id') for record in self.filed.values()}
+        self.listed: set[str] = set()
+        self.taken: set[str] = set()  # Message-IDs some message already stands for
+        self.fresh: set[str] = set()
+        self.whole = True  # whether every folder was listed in full
+
+    def get(self, key: str, mark: str) -> dict[str, Any] | None:
+        entry = self.mail.get(key) if key else None
+        if entry is None or entry.get('mark') != mark:
+            return None
+        self.listed.add(key)
+        self.taken.add(entry.get('id', ''))
+        return entry
+
+    def put(self, key: str, mark: str, ident: str, item: dict[str, Any] | None, raw: bytes = b'') -> dict[str, Any]:
+        entry: dict[str, Any] = {'mark': mark, 'id': digest(ident)}
+        self.taken.add(entry['id'])
+        if item and may_file(item):
+            entry.update(ref=item['ref'], kind=item.get('kind'), print=content_print(raw))
+        if key:
+            self.mail[key] = entry
+            self.listed.add(key)
+        return entry
+
+    def was_filed(self, ident: str) -> bool:
+        return bool(self.filed_ids) and digest(ident) in self.filed_ids
+
+    def claimed(self, ident: str) -> bool:
+        return digest(ident) in self.taken or self.was_filed(ident)
+
+    def again(self, key: str, mark: str, ident: str, raw: bytes, inside: bool) -> dict[str, Any] | None:
+        """A message filed before and met under a new name. Outside the status folders the person put it there, and
+        there it stays."""
+        mark_of = content_print(raw)
+        record = self.filed.get(mark_of)
+        if record is None:
+            return None
+        if any(self.mail[other].get('print') == mark_of for other in self.listed):
+            return self.put(key, mark, ident, None)
+        entry = self.put(key, mark, ident, record, raw)
+        entry['filed'] = True
+        if not inside:
+            entry['kept'] = True
+        return entry
+
+    def moved(self, key: str, new_key: str) -> None:
+        entry = self.mail.pop(key, None)
+        if entry is None:
+            return
+        self.listed.discard(key)
+        entry['filed'] = True
+        self.filed[entry['print']] = {'ref': entry['ref'], 'kind': entry['kind'], 'id': entry['id']}
+        self.fresh.add(entry['print'])
+        self.filed_ids.add(entry['id'])
+        if new_key:
+            self.mail[new_key] = entry
+            self.listed.add(new_key)
+
+    def prune(self) -> None:
+        if not self.whole:
+            return
+        for key in [key for key in self.mail if key not in self.listed]:
+            del self.mail[key]
+        held = self.fresh | {entry.get('print') for entry in self.mail.values()}
+        for mark_of in [mark_of for mark_of in self.filed if mark_of not in held]:
+            del self.filed[mark_of]
+
+
+def to_file(entry: dict[str, Any] | None, inside: bool) -> bool:
+    """Whether a remembered message may be moved now. One that was filed and is back outside stays where it was put."""
+    if not entry or not entry.get('ref') or entry.get('kept'):
+        return False
+    if entry.get('filed') and not inside:
+        entry['kept'] = True
+        return False
+    return True

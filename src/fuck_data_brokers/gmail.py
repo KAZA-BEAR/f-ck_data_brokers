@@ -98,6 +98,7 @@ class Gmail:
         self.headers = {'Authorization': 'Bearer ' + token}
         self.address: str | None = mailapi.request(self.host, self.base + '/profile', self.headers).get('emailAddress')
         self.labels: dict[str, str] | None = None
+        self.moved_to = ''  # the id the last message filed has now, which Gmail keeps
 
     def send(self, message: EmailMessage) -> None:
         raw = encoded(message.as_bytes(policy=email.policy.SMTP))
@@ -197,6 +198,7 @@ class Gmail:
     def file(self, message_id: str, parent: str, leaf: str) -> bool:
         """Put one message under the parent label and take it out of the inbox, spam, and any earlier status label.
         Returns whether the message moved."""
+        self.moved_to = message_id
         self.ensure_label(parent)
         label = self.ensure_label(parent + '/' + leaf)
         path = self.base + '/messages/' + mailapi.message_id(message_id)

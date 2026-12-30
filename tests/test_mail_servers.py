@@ -18,11 +18,14 @@ from .mail_servers import BAD, DROP, NO, GmailFake, GraphFake, ImapServer
 from .support import FdbCase
 
 
-def raw_mail(sender, subject, body, message_id):
+def raw_mail(sender, subject, body, message_id, headers=None):
     message = email.message.EmailMessage()
     message['From'] = sender
     message['Subject'] = subject
-    message['Message-ID'] = message_id
+    if message_id:
+        message['Message-ID'] = message_id
+    for name, value in (headers or {}).items():
+        message[name] = value
     message.set_content(body)
     return bytes(message)
 
@@ -328,6 +331,136 @@ class KeepRepliesTests(MailServerChecks):
         self.assertIn('MOVE', answer['filing_problems'][0])
 
 
+DONE = 'We have deleted your data.'
+ACK = 'We received your request.'
+
+
+class ExactMessageTests(MailServerChecks):
+    def setUp(self):
+        super().setUp()
+        self.request, self.sender = self.imap_broker_mail()
+        self.enable()
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        self.subject = 'Re: ' + self.request['ref']
+
+    def mail(self, body=DONE, ident='<one@x>', sender=None, subject=None, headers=None):
+        return raw_mail(sender or self.sender, subject or self.subject, body, ident, headers)
+
+    def server(self, folders, **options):
+        server = ImapServer(folders, **options).__enter__()
+        self.addCleanup(server.__exit__)
+        return server
+
+    def run_inbox(self, server):
+        report = {}
+        server.log.clear()
+        found = inbound.inbox(self.state, 'app-password-for-test', server.connect, report=report)
+        self.assertEqual(report['sort_notes'], [])
+        return [item['kind'] for item in found], report['filed']
+
+    def test_a_reused_message_id_does_not_move_other_mail(self):
+        server = self.server({'INBOX': [self.mail(ACK)]})
+        self.assertEqual(self.run_inbox(server), (['received'], 1))
+        stranger = self.mail(DONE, sender='stranger@elsewhere.example')
+        invoice = self.mail('Amount due.', subject='Your invoice')
+        server._add('INBOX', stranger)
+        server._add('INBOX', invoice)
+        self.assertEqual(self.run_inbox(server), ([], 0))
+        self.assertEqual(server.contents('INBOX'), [stranger, invoice])
+        for raw in (stranger, invoice):  # with nothing remembered, the sender and the text are checked
+            self.state.pop('sort_seen')
+            self.assertEqual(self.run_inbox(self.server({'INBOX': [raw]})), ([], 0))
+
+    def test_a_second_mail_with_the_same_message_id_is_never_filed(self):
+        first, second, third = self.mail(ACK), self.mail(DONE), self.mail('Your data has been deleted.')
+        server = self.server({'INBOX': [first, second]})
+        self.assertEqual(self.run_inbox(server), (['received'], 1))
+        self.assertEqual(server.contents('INBOX'), [second])
+        server._add('INBOX', third)  # arrives on a later run
+        self.assertEqual(self.run_inbox(server), ([], 0))
+        self.assertEqual(server.contents('INBOX'), [second, third])
+        self.assertEqual(server.contents('Data brokers/acknowledged'), [first])
+
+    def test_copies_read_before_sorting_was_on_are_left_alone(self):
+        first, second = self.mail(ACK), self.mail(DONE)
+        self.state['read'] = ['<one@x>']
+        server = self.server({'INBOX': [first], 'Junk': [second]})
+        self.assertEqual(self.run_inbox(server), ([], 0))
+        self.assertEqual(self.run_inbox(server), ([], 0))
+        self.assertEqual(server.body_fetches(), 0)
+
+    def test_what_an_earlier_version_remembered_by_message_id_is_not_trusted(self):
+        self.state['read'] = ['<one@x>']
+        self.state['sort_mail'] = {'<one@x>': {'ref': self.request['ref'], 'kind': 'done'}}
+        server = self.server({'INBOX': [self.mail(sender='stranger@elsewhere.example')]})
+        self.assertEqual(self.run_inbox(server), ([], 0))
+        self.assertNotIn('sort_mail', self.state)
+
+    def test_other_mail_under_a_known_uid_is_checked_again(self):
+        server = self.server({'INBOX': [self.mail()]}, capabilities=('IMAP4REV1',))
+        inbound.inbox(self.state, 'app-password-for-test', server.connect)
+        server.capabilities = ('IMAP4REV1', 'MOVE')
+        server.boxes['INBOX'][0].raw = self.mail(sender='stranger@elsewhere.example')
+        self.assertEqual(self.run_inbox(server), ([], 0))
+
+    def test_mail_that_matches_no_request_is_downloaded_once(self):
+        server = self.server({'INBOX': [
+            self.mail('Delivery failed for someone@example.net', '<bounce@x>', 'mailer-daemon@example.com', 'Undelivered Mail'),
+            self.mail('Your ticket is closed.', '<ticket@x>', 'help@' + 'shop.zendesk.com', 'Ticket closed'),
+            self.mail(DONE, None),
+        ]})
+        self.run_inbox(server)
+        self.assertEqual(server.body_fetches(), 3)
+        self.assertEqual(self.run_inbox(server), ([], 0))
+        self.assertEqual((server.body_fetches(), server.writes()), (0, []))
+
+    def test_mail_no_longer_listed_is_forgotten(self):
+        server = self.server({'INBOX': [self.mail(LINK), self.mail(DONE, '<two@x>')]})
+        self.run_inbox(server)
+        self.assertEqual(len(self.state['sort_seen']['mail']), 2)
+        server.boxes['INBOX'].clear()
+        server.faults['SEARCH'] = NO  # a listing that failed proves nothing is gone
+        self.run_inbox(server)
+        self.assertEqual(len(self.state['sort_seen']['mail']), 2)
+        server.faults = {}
+        self.run_inbox(server)
+        self.assertEqual(len(self.state['sort_seen']['mail']), 1)
+        server.boxes['Data brokers/done'].clear()
+        self.run_inbox(server)
+        self.assertEqual((self.state['sort_seen']['mail'], self.state['sort_seen']['filed']), ({}, {}))
+
+    def test_mail_moved_back_to_the_inbox_by_hand_stays_there(self):
+        for copyuid in (True, False):
+            with self.subTest(copyuid=copyuid):
+                self.state.pop('read', None)
+                self.state.pop('sort_seen', None)
+                raw = self.mail()
+                server = self.server({'INBOX': [raw]}, copyuid=copyuid)
+                self.assertEqual(self.run_inbox(server), (['done'], 1))
+                server.by_hand('Data brokers/done', 'INBOX', raw)
+                self.assertEqual(self.run_inbox(server), ([], 0))
+                self.assertEqual(self.run_inbox(server), ([], 0))
+                self.assertEqual(server.body_fetches(), 0)
+                self.assertEqual(server.contents('INBOX'), [raw])
+
+    def test_mail_matched_by_case_number_follows_its_request_after_it_closes(self):
+        home = self.sender.split('@')[1]
+        for copyuid in (True, False):
+            with self.subTest(copyuid=copyuid):
+                self.state.pop('read', None)
+                self.state.pop('sort_seen', None)
+                self.request['state'] = 'sent'
+                self.request['numbers'] = [{'number': 'PRV-7QK2M9XTBD', 'from': self.sender.lower()}]
+                raw = self.mail(ACK, subject='Update (Ref PRV-7QK2M9XTBD)', headers={'Authentication-Results': 'mx.example.net; dmarc=pass header.from=' + home})
+                server = self.server({'INBOX': [raw]}, copyuid=copyuid)
+                self.assertEqual(self.run_inbox(server), (['received'], 1))
+                self.request['state'] = 'done'
+                self.assertEqual(self.run_inbox(server), ([], 1))
+                self.assertEqual(server.contents('Data brokers/done'), [raw])
+                if copyuid:
+                    self.assertEqual(server.body_fetches(), 0)
+
+
 class GmailServerTests(MailServerChecks):
     def setup_gmail(self):
         self.person()
@@ -371,6 +504,31 @@ class GmailServerTests(MailServerChecks):
                 self.assertEqual(len(report['sort_notes']), 1, report['sort_notes'])
 
 
+    def test_gmail_follows_the_exact_message(self):
+        letter, sender = self.setup_gmail()
+        subject = 'Re: ' + letter['ref']
+        fake = GmailFake()
+        fake.add('one', sender, subject, ACK, '<g@x>')
+        fake.add('two', sender, subject, DONE, '<g@x>')
+        fake.add('three', 'help@' + 'shop.zendesk.com', 'Ticket closed', 'Nothing to do with you.', '<z@x>')
+
+        def run():
+            report = {}
+            fake.calls.clear()
+            with mock.patch.dict(os.environ, {'FDB_GMAIL_ACCESS_TOKEN': 'fake'}), mock.patch.object(mailapi, 'request', side_effect=fake.request):
+                inbound.inbox(self.state, report=report)
+            return report['filed'], sum('format=raw' in path for path in fake.calls)
+
+        self.assertEqual(run(), (1, 3))
+        self.assertEqual(run(), (0, 0))
+        fake.messages['one']['labelIds'].add('INBOX')  # moved back by hand; Gmail keeps the label
+        self.assertEqual(run(), (0, 0))
+        letter['state'] = 'done'
+        self.assertEqual(run(), (0, 0))
+        self.assertIn('INBOX', fake.messages['one']['labelIds'])
+        self.assertEqual(fake.messages['two']['labelIds'], {'INBOX'})
+
+
 class GraphServerTests(MailServerChecks):
     def setup_graph(self):
         self.person()
@@ -409,3 +567,28 @@ class GraphServerTests(MailServerChecks):
                     found = inbound.inbox(copy.deepcopy(self.state), report=report)
                 self.assertEqual(found[0]['kind'], 'done')
                 self.assertEqual(len(report['sort_notes']), 1, report['sort_notes'])
+
+    def test_graph_follows_the_exact_message_across_moves(self):
+        letter, sender = self.setup_graph()
+        subject = 'Re: ' + letter['ref']
+        fake = GraphFake()
+        fake.add('one', sender, subject, ACK, '<m1>')
+
+        def run():
+            report = {}
+            fake.calls.clear()
+            with mock.patch.dict(os.environ, {'FDB_GRAPH_ACCESS_TOKEN': 'tok'}), mock.patch.object(mailapi, 'request', side_effect=fake.request):
+                inbound.inbox(self.state, report=report)
+            return report['filed'], sum(path.endswith('/$value') for path in fake.calls)
+
+        self.assertEqual(run(), (1, 1))
+        fake.add('two', 'stranger@elsewhere.example', subject, DONE, '<m1>')
+        letter['state'] = 'done'
+        self.assertEqual(run(), (1, 1), 'only the unknown message is downloaded')
+        self.assertEqual(fake.messages['two']['folder'], 'inbox')
+        self.assertEqual(run(), (0, 0))
+        moved = fake.messages.pop(next(ident for ident in fake.messages if ident != 'two'))
+        moved.update(id='back', folder='inbox')
+        fake.messages['back'] = moved
+        self.assertEqual(run(), (0, 1))
+        self.assertEqual(fake.messages['back']['folder'], 'inbox')
