@@ -61,7 +61,10 @@ def reach(connect: Callable[..., imaplib.IMAP4] | None, host: str, options: dict
                 raise errors.Oops('The mailbox refused STARTTLS. No password was sent.')
             return box
         except BaseException:
-            box.shutdown()
+            try:
+                box.shutdown()  # a failed STARTTLS can leave the socket already closed: its error must not hide the real one
+            except Exception:
+                pass
             raise
     finally:
         socket.setdefaulttimeout(before)
