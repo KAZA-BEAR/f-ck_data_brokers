@@ -743,3 +743,113 @@ class CloudFilingTests(MailServerChecks):
         fake.faults['/m0/modify'] = mailapi.Rejected('host', 404, b'')
         report = self.run_inbox(fake)
         self.assertEqual((report['filed'], len(report['sort_notes'])), (1, 1))
+
+
+class ImapFolderTests(MailServerChecks):
+    def setUp(self):
+        super().setUp()
+        self.request, self.sender = self.imap_broker_mail()
+        self.enable()
+        os.environ['FDB_IMAP_HOST'] = 'imap.example.com'
+        self.ack = raw_mail(self.sender, 'Re: ' + self.request['ref'], ACK, '<ack@x>')
+
+    def fresh(self):
+        self.state.pop('read', None)
+        self.state.pop('sort_seen', None)
+        self.request['state'] = 'sent'
+
+    def run_inbox(self, server):
+        report = {}
+        inbound.inbox(self.state, 'app-password-for-test', server.connect, report=report)
+        self.assertTrue(server.never_destructive(), server.log)
+        return report
+
+    def assert_files_and_refiles(self, server, root):
+        report = self.run_inbox(server)
+        self.assertEqual((report['filed'], report['sort_notes']), (1, []))
+        self.assertEqual(server.contents(root + server.delimiter + 'acknowledged'), [self.ack])
+        self.request['state'] = 'done'
+        report = self.run_inbox(server)
+        self.assertEqual((report['filed'], report['sort_notes']), (1, []))
+        self.assertEqual(server.contents(root + server.delimiter + 'done'), [self.ack])
+        return report
+
+    def test_folders_go_under_inbox_where_the_server_keeps_them_there(self):
+        with ImapServer({'INBOX': [self.ack]}, delimiter='.', under='INBOX.', capabilities=('IMAP4REV1', 'MOVE', 'NAMESPACE')) as server:
+            self.assert_files_and_refiles(server, 'INBOX.Data brokers')
+
+    def test_folders_made_before_are_found_again_when_the_server_will_not_say_where(self):
+        for refusal in (NO, BAD):
+            self.fresh()
+            with self.subTest(refusal=refusal), ImapServer({'INBOX': [self.ack], 'Shared.Team': []}, delimiter='.', under='INBOX.',
+                                                           capabilities=('IMAP4REV1', 'MOVE', 'NAMESPACE')) as server:
+                self.assertEqual(self.run_inbox(server)['filed'], 1)
+                server.faults['NAMESPACE'] = refusal
+                self.request['state'] = 'done'
+                report = self.run_inbox(server)
+                self.assertEqual((report['filed'], report['sort_notes']), (1, []))
+                self.assertEqual(server.contents('INBOX.Data brokers.done'), [self.ack])
+
+    def test_inbox_is_guessed_from_the_other_folders_when_the_server_does_not_say(self):
+        with ImapServer({'INBOX': [self.ack], 'INBOX.Sent': [], 'INBOX.Trash': []}, delimiter='.', under='INBOX.') as server:
+            self.assert_files_and_refiles(server, 'INBOX.Data brokers')
+
+    def test_an_empty_namespace_keeps_folders_at_the_top(self):
+        with ImapServer({'INBOX': [self.ack], 'INBOX/Work': []}, capabilities=('IMAP4REV1', 'MOVE', 'NAMESPACE')) as server:
+            self.assert_files_and_refiles(server, 'Data brokers')
+
+    def test_names_with_special_characters_are_quoted(self):
+        for name in ('Brokers(old)', '50%off', 'Star*', 'Brace{'):
+            for literal in (False, True):
+                with self.subTest(name=name, literal=literal), ImapServer({'INBOX': [self.ack]}, literal_names=literal) as server:
+                    self.fresh()
+                    self.enable(name)
+                    self.assert_files_and_refiles(server, name)
+
+    def test_a_backslash_between_folder_levels_is_understood(self):
+        with ImapServer({'INBOX': [self.ack]}, delimiter='\\') as server:
+            self.assert_files_and_refiles(server, 'Data brokers')
+
+    def test_new_folders_are_subscribed_and_a_refusal_is_ignored(self):
+        with ImapServer({'INBOX': [self.ack]}) as server:
+            self.run_inbox(server)
+            self.assertEqual(server.subscribed, {'Data brokers', 'Data brokers/acknowledged'})
+        for refusal in (NO, BAD):
+            self.fresh()
+            with self.subTest(refusal=refusal), ImapServer({'INBOX': [self.ack]}) as server:
+                server.faults['SUBSCRIBE'] = refusal
+                report = self.run_inbox(server)
+                self.assertEqual((report['filed'], report['sort_notes']), (1, []))
+
+    def test_a_folder_the_server_will_not_create_gives_one_clear_note(self):
+        other = raw_mail(self.sender, 'Re: ' + self.request['ref'], ACK, '<other@x>')
+        for refusal in (NO, BAD):
+            self.fresh()
+            with self.subTest(refusal=refusal), ImapServer({'INBOX': [self.ack, other]}) as server:
+                server.faults['CREATE'] = refusal
+                report = self.run_inbox(server)
+                self.assertEqual(report['filed'], 0)
+                self.assertEqual(len(report['sort_notes']), 1, report['sort_notes'])
+                self.assertIn('would not create', report['sort_notes'][0])
+                self.assertNotIn('MOVE', server.verbs())
+                server.faults = {}
+                self.assertEqual(self.run_inbox(server)['filed'], 2, 'the next run tries again')
+
+    def test_a_folder_made_meanwhile_or_only_along_with_its_subfolder_is_used(self):
+        with ImapServer({'INBOX': [self.ack]}) as server:
+            server.hooks['CREATE'] = lambda server: server.boxes.update({'Data brokers': [], 'Data brokers/acknowledged': []})
+            report = self.run_inbox(server)
+            self.assertEqual((report['filed'], report['sort_notes']), (1, []))
+        self.fresh()
+        with ImapServer({'INBOX': [self.ack]}) as server:
+            server.faults['CREATE'] = (NO, 1)
+            report = self.run_inbox(server)
+            self.assertEqual((report['filed'], report['sort_notes']), (1, []))
+
+    def test_a_server_without_subfolders_is_explained(self):
+        with ImapServer({'INBOX': [self.ack]}, delimiter='') as server:
+            report = self.run_inbox(server)
+            self.assertEqual(report['filed'], 0)
+            self.assertEqual(len(report['sort_notes']), 1, report['sort_notes'])
+            self.assertIn('subfolders', report['sort_notes'][0])
+            self.assertEqual(server.writes(), [])

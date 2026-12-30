@@ -516,20 +516,44 @@ def imap_folder(name: str) -> str:
     return '"' + wire.replace('\\', '\\\\').replace('"', '\\"') + '"' if re.search(r'[ "\\]', wire) else wire
 
 
+IMAP_STRING = r'"(?:[^"\\]|\\.)*"'
+
+
+def imap_bare(wire: str) -> str:
+    text = wire.strip()
+    return re.sub(r'\\(.)', r'\1', text[1:-1]) if len(text) >= 2 and text[0] == '"' and text[-1] == '"' else text
+
+
+def imap_quoted(text: str) -> str:
+    """A folder name, already in modified UTF-7, quoted wherever IMAP needs it (RFC 3501, 9: astring)."""
+    return '"' + text.replace('\\', '\\\\').replace('"', '\\"') + '"' if re.search(r'[ "\\(){%*\]]', text) else text
+
+
+def imap_sort_folder(name: str) -> str:
+    return imap_quoted(imap_bare(imap_folder(name)))
+
+
 def listed_mailboxes(box: imaplib.IMAP4) -> tuple[str, list[str]]:
-    """The server's hierarchy delimiter and the folder names it lists, still in the form IMAP uses."""
+    """The server's hierarchy delimiter and the folder names it lists, still in the form IMAP uses. The delimiter is
+    empty when the server says its folders cannot hold others."""
     status, lines = box.list()
     if status != 'OK':
         raise errors.Oops('Your mailbox would not list its folders.')
-    delim, names = '/', []
+    delim, flat, names = '', False, []
     for line in lines:
-        match = re.match(rb'\(([^)]*)\) (?:"([^"]*)"|NIL) (.+)$', line if isinstance(line, bytes) else b'')
+        if isinstance(line, tuple):  # a name sent as a literal
+            line = re.sub(rb'\{\d+\}$', b'', line[0]) + b'"' + re.sub(rb'([\\"])', rb'\\\1', line[1]) + b'"'
+        match = re.match(r'\(([^)]*)\) (' + IMAP_STRING + r'|(?i:NIL)) (' + IMAP_STRING + r'|[^\s"]+)', line.decode('latin-1') if isinstance(line, bytes) else '')
         if not match:
             continue
-        if match.group(2):
-            delim = match.group(2).decode('ascii', 'replace') or '/'
-        names.append(match.group(3).decode('ascii', 'replace'))
-    return delim, names
+        if match.group(2).upper() == 'NIL':
+            flat = True
+        else:
+            delim = imap_bare(match.group(2)) or delim
+        name = imap_bare(match.group(3))
+        if re.fullmatch(r'[ -~]+', name):
+            names.append(imap_quoted(name))
+    return delim or ('' if flat else '/'), names
 
 
 def decode_mailbox(text: str) -> str:
@@ -559,10 +583,7 @@ def decode_mailbox(text: str) -> str:
 
 
 def plain_mailbox(wire: str) -> str:
-    text = wire.strip()
-    if len(text) >= 2 and text[0] == '"' and text[-1] == '"':
-        text = text[1:-1].replace('\\"', '"').replace('\\\\', '\\')
-    return decode_mailbox(text)
+    return decode_mailbox(imap_bare(wire))
 
 
 def imap_fetched(data: Iterable[Any]) -> list[tuple[bytes, bytes]]:
@@ -607,19 +628,66 @@ def imap_validity(box: imaplib.IMAP4) -> str:
     return value if re.fullmatch(r'[0-9]+', value) else ''
 
 
-def imap_can_move(box: imaplib.IMAP4) -> bool:
-    """Whether the server offers MOVE (RFC 6851, and part of IMAP4rev2). Asked after sign-in, since many servers say
-    less before it and imaplib's own list is from then."""
+def imap_offers(box: imaplib.IMAP4) -> set[str]:
+    """What the server offers. Asked after sign-in, since many servers say less before it and imaplib's own list is from then."""
     status, data = box.capability()
     if status != 'OK':
-        return False
-    offered = {word.upper() for item in data or () if isinstance(item, bytes) for word in item.decode('ascii', 'replace').split()}
-    return bool(offered & {'MOVE', 'IMAP4REV2'})
+        return set()
+    return {word.upper() for item in data or () if isinstance(item, bytes) for word in item.decode('ascii', 'replace').split()}
 
 
-def imap_ensure(box: imaplib.IMAP4, name: str) -> None:
-    status, _ = box.create(imap_folder(name))
-    if status not in ('OK', 'NO'):  # NO: the folder is already there
+def imap_root(box: imaplib.IMAP4, offers: set[str], parent: str, delim: str, listed: Iterable[str]) -> tuple[str, str]:
+    """Where the parent folder goes and what separates folder levels there. Some servers keep every folder under INBOX,
+    as "INBOX.Sent". NAMESPACE (RFC 2342) says so; without it, a mailbox whose every other folder is under "INBOX." is
+    taken to be one of those. Folders sorting made before stay in use."""
+    names = [mailbox_key(wire) for wire in listed]
+    root, told = '', False
+    if offers & {'NAMESPACE', 'IMAP4REV2'}:
+        try:
+            status, data = box.namespace()
+        except Exception as problem:
+            if connection_gone(problem):
+                raise
+            status, data = 'NO', []
+        said = data[0].decode('latin-1') if status == 'OK' and data and isinstance(data[0], bytes) else ''
+        match = re.match(r'\s*\(\s*\(\s*(' + IMAP_STRING + r')\s+(' + IMAP_STRING + r'|(?i:NIL))', said)
+        if match and re.fullmatch(r'[ -~]*', imap_bare(match.group(1))):
+            told, root = True, decode_mailbox(imap_bare(match.group(1)))
+            delim = '' if match.group(2).upper() == 'NIL' else imap_bare(match.group(2)) or delim
+            if root and delim and not root.endswith(delim):
+                root += delim
+    if not delim:
+        return '', ''
+    below = 'INBOX' + delim
+    others = [name for name in names if name != 'INBOX']
+    if not told and delim == '.' and others and all(name.startswith(below) for name in others):
+        root = below
+    for place in dict.fromkeys((root, '', below)):
+        if any(name.startswith(place + parent + delim) and name[len(place + parent + delim):] in mailsort.status_keys() for name in names):
+            return place, delim
+    return root, delim
+
+
+def imap_ensure(box: imaplib.IMAP4, name: str, needed: bool = True) -> None:
+    """Create a folder and subscribe to it, since many mail apps show only subscribed folders. A refused subscription
+    changes nothing. A refused CREATE is fine when the folder turns out to be there."""
+    wire = imap_sort_folder(name)
+    try:
+        status, data = box.create(wire)
+    except Exception as problem:
+        if connection_gone(problem):
+            raise
+        status, data = 'NO', []
+    if status == 'OK':
+        try:
+            box.subscribe(wire)
+        except Exception as problem:
+            if connection_gone(problem):
+                raise
+        return
+    if not needed or any(isinstance(item, bytes) and b'[ALREADYEXISTS]' in item.upper() for item in data or ()):
+        return
+    if name not in {mailbox_key(other) for other in listed_mailboxes(box)[1]}:
         raise errors.Oops('Your mailbox would not create the folder "' + name + '".')
 
 
@@ -628,7 +696,7 @@ def imap_move(box: imaplib.IMAP4, uid: str, dest: str) -> tuple[str, str]:
     failure halfway cannot be told from the only copy later. Returns the UIDVALIDITY and UID it has now, where the
     server says (COPYUID, RFC 4315), or two empty strings."""
     box.response('COPYUID')
-    if box.uid('MOVE', uid, imap_folder(dest))[0] != 'OK':
+    if box.uid('MOVE', uid, imap_sort_folder(dest))[0] != 'OK':
         raise errors.Oops('Your mailbox would not move it into "' + dest + '".')
     _code, data = box.response('COPYUID')
     said = data[-1].decode('ascii', 'replace').split() if data and isinstance(data[-1], bytes) else []
@@ -880,7 +948,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
             if sorting['enabled']:
                 once: dict[str, tuple[str, str]] = {}
                 for name, wire in folders:
-                    once.setdefault(mailbox_key(wire), (name, wire))
+                    once.setdefault(mailbox_key(wire), (name, imap_sort_folder(name) if name else wire))
                 folders = list(once.values())
             headers = ('(UID INTERNALDATE BODY.PEEK[HEADER.FIELDS (FROM SUBJECT MESSAGE-ID IN-REPLY-TO REFERENCES)])'
                        if sorting['enabled'] else
@@ -961,20 +1029,23 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                         memory.whole = False
                         note('Mail in "' + addresses.printable(plain_mailbox(wire)) + '" could not be read for filing: ' + sort_trouble(problem))
 
-            def file_all(memory, delim, is_status):
+            def file_all(memory, offers, root, delim, is_status, made):
                 nonlocal filed
-                parent = sorting['parent']
+                parent = root + sorting['parent']
                 by_folder: dict[str, list[tuple[str, str, str, str]]] = {}  # source -> (uid, validity, destination, key)
                 for (source, uid, validity), item, key, _inside in filing:
                     if not mailsort.to_file(item, is_status(mailbox_key(source))):
                         continue
-                    dest = mailsort.folder_path(parent, mailsort.status_folder(state, item), delim)
+                    dest = mailsort.folder_path(sorting['parent'], mailsort.status_folder(state, item), delim)
+                    dest = root + dest if dest else ''
                     if dest and mailbox_key(source) != dest:
                         by_folder.setdefault(source, []).append((uid, validity, dest, key))
-                if by_folder and not imap_can_move(box):
+                if by_folder and not offers & {'MOVE', 'IMAP4REV2'}:  # RFC 6851, and part of IMAP4rev2
                     note('Your mail server does not offer the MOVE command, so no mail was filed. It was left where it is.')
                     return
-                made: set[str] = set()
+                if by_folder and not delim:
+                    note('Your mail server has no subfolders, so no mail was filed. It was left where it is.')
+                    return
                 for source, moves in by_folder.items():
                     validity, shown = moves[0][1], addresses.printable(plain_mailbox(source))
                     ready = {uid: (dest, key) for uid, _validity, dest, key in moves if uid}
@@ -1002,11 +1073,13 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                     for uid, (dest, key) in ready.items():
                         if uid not in present:
                             continue
+                        if dest not in made:  # a folder that cannot be made stops filing: the next one would fare no better
+                            if parent not in made:
+                                imap_ensure(box, parent, needed=False)  # some servers make it only along with the folder inside
+                                made.add(parent)
+                            imap_ensure(box, dest)
+                            made.add(dest)
                         try:
-                            for name in (parent, dest):
-                                if name not in made:
-                                    imap_ensure(box, name)
-                                    made.add(name)
                             now = imap_move(box, uid, dest)
                         except imaplib.IMAP4.readonly:
                             box.response('READ-ONLY')
@@ -1028,11 +1101,13 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                 try:
                     if sent:
                         delim, listed = listed_mailboxes(box)
-                        prefix = sorting['parent'] + delim
+                        offers = imap_offers(box)
+                        root, delim = imap_root(box, offers, sorting['parent'], delim, listed)
+                        prefix = root + sorting['parent'] + delim
                         wanted_leaves = set(mailsort.status_keys())
 
                         def is_status(key):
-                            return key.startswith(prefix) and key[len(prefix):] in wanted_leaves
+                            return bool(delim) and key.startswith(prefix) and key[len(prefix):] in wanted_leaves
                         done_with = {mailbox_key(wire) for _name, wire in folders}
                         for wire in listed:
                             key = mailbox_key(wire)
@@ -1048,7 +1123,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                                 note('Mail in "' + addresses.printable(key) + '" could not be read for filing: ' + sort_trouble(problem))
                         look_back(memory, is_status)
                         settle(memory)
-                        file_all(memory, delim, is_status)
+                        file_all(memory, offers, root, delim, is_status, {mailbox_key(wire) for wire in listed})
                         memory.prune()
                 except Exception as problem:
                     gone = connection_gone(problem)

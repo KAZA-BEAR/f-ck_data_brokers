@@ -43,7 +43,7 @@ class ImapServer:
     """A minimal IMAP4 server for exactly the commands ``inbound`` sends, with fault injection per command."""
 
     def __init__(self, folders, delimiter='/', validity=1, capabilities=('IMAP4REV1', 'MOVE', 'UIDPLUS'),
-                 junk=('Junk',), readonly_boxes=(), before_login=('IMAP4REV1',), uid_last=False, no_uid=False, copyuid=True):
+                 junk=('Junk',), readonly_boxes=(), before_login=('IMAP4REV1',), uid_last=False, no_uid=False, copyuid=True, under='', literal_names=False):
         self.delimiter = delimiter
         self.validity = validity
         self.capabilities = tuple(capabilities)
@@ -51,6 +51,9 @@ class ImapServer:
         self.uid_last = uid_last  # UID and INTERNALDATE after the literal, as RFC 3501 allows
         self.no_uid = no_uid
         self.copyuid = copyuid
+        self.under = under  # where personal folders must live, such as "INBOX."
+        self.literal_names = literal_names
+        self.subscribed = set()
         self.junk = set(junk)
         self.readonly_boxes = set(readonly_boxes)
         self.boxes: dict[str, list[Message]] = {}
@@ -182,6 +185,9 @@ class ImapServer:
         hook = self.hooks.pop(token, None)
         if hook:
             hook(self)
+        if token in ('SELECT', 'EXAMINE', 'CREATE', 'SUBSCRIBE', 'MOVE') and args and not args[-1].startswith('"') and re.search(r'[(){%*\\"]', args[-1]):
+            self._send(conn, '%s BAD a name like this must be quoted\r\n' % tag)
+            return
         action = self._action(token)
         if self.fault_at and self.fault_at[0] == len(self.log) - 1:
             action = self.fault_at[1]
@@ -219,7 +225,9 @@ class ImapServer:
             flags = r'\HasNoChildren'
             if name in self.junk:
                 flags += r' \Junk'
-            self._send(conn, '* LIST (%s) "%s" %s\r\n' % (flags, self.delimiter, _quote(name)))
+            delim = '"' + self.delimiter.replace('\\', '\\\\') + '"' if self.delimiter else 'NIL'
+            shown = '{%d}\r\n%s' % (len(name), name) if self.literal_names else _quote(name)
+            self._send(conn, '* LIST (%s) %s %s\r\n' % (flags, delim, shown))
         self._send(conn, '%s OK LIST done\r\n' % tag)
 
     def _select(self, conn, tag, args, readonly):
@@ -246,8 +254,15 @@ class ImapServer:
     def _do_examine(self, conn, tag, args):
         self._select(conn, tag, args, readonly=True)
 
+    def _do_namespace(self, conn, tag, args):
+        self._send(conn, '* NAMESPACE (("%s" "%s")) NIL NIL\r\n' % (self.under, self.delimiter))
+        self._send(conn, '%s OK NAMESPACE done\r\n' % tag)
+
     def _do_create(self, conn, tag, args):
         name = _unquote(args[0]) if args else ''
+        if not name.startswith(self.under):
+            self._send(conn, '%s NO Client tried to access nonexistent namespace\r\n' % tag)
+            return
         if name in self.boxes:
             self._send(conn, '%s NO [ALREADYEXISTS] exists\r\n' % tag)
             return
@@ -255,6 +270,7 @@ class ImapServer:
         self._send(conn, '%s OK CREATE done\r\n' % tag)
 
     def _do_subscribe(self, conn, tag, args):
+        self.subscribed.add(_unquote(args[0]))
         self._send(conn, '%s OK SUBSCRIBE done\r\n' % tag)
 
     def _do_search(self, conn, tag, args):
@@ -420,7 +436,7 @@ def _tokenize(text: str) -> list[str]:
 
 
 def _quote(name: str) -> str:
-    if re.search(r'[ "\\]', name):
+    if re.search(r'[ "\\(){%*]', name):
         return '"' + name.replace('\\', '\\\\').replace('"', '\\"') + '"'
     return name
 

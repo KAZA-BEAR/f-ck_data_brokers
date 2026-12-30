@@ -119,6 +119,9 @@ class SortTests(FdbCase):
                 uids.setdefault(folder, {})
                 return 'OK', [b'']
 
+            def subscribe(self, folder):
+                return 'OK', [b'']
+
             def uid(self, command, uid, *args):
                 uid = uid.encode() if isinstance(uid, str) else uid
                 calls.append(('uid', command, uid) + args)
@@ -519,7 +522,7 @@ class SortTests(FdbCase):
         out = io.StringIO()
         with mock.patch.object(inbound, 'reach', lambda connect, host, options=None: Mailbox(host)), \
                 mock.patch.dict(os.environ, {'FDB_IMAP_HOST': 'imap.example.com', 'FDB_IMAP_PASS': 'app-password-for-test'}), \
-                mock.patch.object(inbound, 'imap_can_move', side_effect=RuntimeError('folder refused')), \
+                mock.patch.object(inbound, 'imap_offers', side_effect=RuntimeError('folder refused')), \
                 contextlib.redirect_stdout(out):
             commands.do_inbox(self.state)
         self.assertIn('they say it is done', out.getvalue().lower())
