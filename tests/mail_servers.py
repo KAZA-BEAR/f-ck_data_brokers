@@ -59,6 +59,8 @@ class ImapServer:
             for raw in (messages.values() if isinstance(messages, dict) else messages):
                 self._add(name, raw)
         self.faults: dict[str, object] = {}  # token -> action, or (action, nth-occurrence)
+        self.fault_at = None  # (index in the log, action)
+        self.fault_on = None  # function of the log entry -> action or None
         self.hooks: dict[str, object] = {}  # token -> something another mail app does just before that command
         self._counts: dict[str, int] = {}
         self.log: list[tuple[str, ...]] = []  # every client command, verb first
@@ -78,10 +80,11 @@ class ImapServer:
 
     def __exit__(self, *problem):
         self._stop = True
-        try:
-            self._sock.close()
+        try:  # closing the socket alone does not wake a waiting accept everywhere
+            socket.create_connection(('127.0.0.1', self.port), timeout=1).close()
         except OSError:
             pass
+        self._sock.close()
         if self._thread:
             self._thread.join(timeout=5)
         return False
@@ -125,6 +128,9 @@ class ImapServer:
                 conn, _ = self._sock.accept()
             except OSError:
                 return
+            if self._stop:
+                conn.close()
+                return
             try:
                 self._session(conn)
             except (OSError, BrokenConnection):
@@ -148,10 +154,12 @@ class ImapServer:
                     return
                 buf += chunk
             line, buf = buf.split(b'\r\n', 1)
+            self._out = b''  # one write per answer, or TCP holds the later pieces back
             self._handle(conn, line.decode('utf-8', 'replace'))
+            conn.sendall(self._out)
 
     def _send(self, conn, text: str):
-        conn.sendall(text.encode('utf-8'))
+        self._out += text.encode('utf-8')
 
     def _handle(self, conn, line: str):
         tag, _, rest = line.partition(' ')
@@ -169,6 +177,10 @@ class ImapServer:
         if hook:
             hook(self)
         action = self._action(token)
+        if self.fault_at and self.fault_at[0] == len(self.log) - 1:
+            action = self.fault_at[1]
+        if self.fault_on:
+            action = self.fault_on(self.log[-1]) or action
         if action == DROP:
             raise BrokenConnection()
         if action in (NO, BAD):
@@ -257,7 +269,7 @@ class ImapServer:
                 data, part = message.raw, 'BODY[]'
             lead = '' if self.uid_last else ''.join(item + ' ' for item in extra)
             tail = ''.join(' ' + item for item in extra) if self.uid_last else ''
-            conn.sendall(('* %d FETCH (%s%s {%d}' % (seq, lead, part, len(data))).encode() + b'\r\n' + data + (tail + ')\r\n').encode())
+            self._out += (('* %d FETCH (%s%s {%d}' % (seq, lead, part, len(data))).encode() + b'\r\n' + data + (tail + ')\r\n').encode())
 
     def _selected_set(self, spec: str):
         messages = self.boxes.get(self.selected, [])

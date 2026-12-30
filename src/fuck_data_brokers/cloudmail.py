@@ -115,34 +115,40 @@ class Graph:
                 if next_page.scheme != 'https' or next_page.netloc != self.host or next_page.path.lower() != folder.lower():
                     raise errors.Oops('Unexpected Microsoft Graph page link. Stopped reading mail.')
                 path = next_page.path + '?' + next_page.query
-        if mailsort.config()['enabled']:
-            for folder in self.sort_folders():
-                path = folder + '?' + query
-                visited = set()
-                while path:
-                    if path in visited:
-                        raise errors.Oops('Microsoft Graph repeated a page of mail.')
-                    visited.add(path)
-                    page = mailapi.request(self.host, path, self.headers)
-                    if not isinstance(page.get('value'), list):
-                        raise errors.Oops('Microsoft Graph returned no message list.')
-                    for item in page['value']:
-                        sender = ((item.get('from') or {}).get('emailAddress') or {}).get('address', '')
-                        stamp = re.sub(r'\.\d+(?=Z|[+-])', '', item['receivedDateTime'])
-                        date = datetime.datetime.fromisoformat(stamp.replace('Z', '+00:00'))
-                        if date.tzinfo is None:
-                            raise ValueError()
-                        arrived = date.timestamp()
-                        url = '/v1.0/me/messages/' + mailapi.message_id(item['id']) + '/$value'
-                        yield (sender, item.get('subject'), item.get('internetMessageId'), arrived, '',
-                               lambda url=url: mailapi.request(self.host, url, self.headers, raw=True, limit=16 * 1024 * 1024), item['id'])
-                    link = page.get('@odata.nextLink')
-                    if not link:
-                        break
-                    next_page = urlsplit(link)
-                    if next_page.scheme != 'https' or next_page.netloc != self.host or next_page.path.lower() != folder.lower():
-                        raise errors.Oops('Unexpected Microsoft Graph page link. Stopped reading mail.')
-                    path = next_page.path + '?' + next_page.query
+
+    @mailapi.message_list
+    def filed_messages(self, since: float) -> Iterator[MailItem]:
+        """Mail in the status folders, listed apart so that a fault here costs none of the replies read from the inbox."""
+        date = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(max(0, since)))
+        query = urlencode({'$select': 'id,subject,from,internetMessageId,receivedDateTime',
+                           '$filter': 'receivedDateTime ge ' + date, '$top': 100}, quote_via=quote)
+        for folder in self.sort_folders():
+            path = folder + '?' + query
+            visited = set()
+            while path:
+                if path in visited:
+                    raise errors.Oops('Microsoft Graph repeated a page of mail.')
+                visited.add(path)
+                page = mailapi.request(self.host, path, self.headers)
+                if not isinstance(page.get('value'), list):
+                    raise errors.Oops('Microsoft Graph returned no message list.')
+                for item in page['value']:
+                    sender = ((item.get('from') or {}).get('emailAddress') or {}).get('address', '')
+                    stamp = re.sub(r'\.\d+(?=Z|[+-])', '', item['receivedDateTime'])
+                    date = datetime.datetime.fromisoformat(stamp.replace('Z', '+00:00'))
+                    if date.tzinfo is None:
+                        raise ValueError()
+                    arrived = date.timestamp()
+                    url = '/v1.0/me/messages/' + mailapi.message_id(item['id']) + '/$value'
+                    yield (sender, item.get('subject'), item.get('internetMessageId'), arrived, '',
+                           lambda url=url: mailapi.request(self.host, url, self.headers, raw=True, limit=16 * 1024 * 1024), item['id'])
+                link = page.get('@odata.nextLink')
+                if not link:
+                    break
+                next_page = urlsplit(link)
+                if next_page.scheme != 'https' or next_page.netloc != self.host or next_page.path.lower() != folder.lower():
+                    raise errors.Oops('Unexpected Microsoft Graph page link. Stopped reading mail.')
+                path = next_page.path + '?' + next_page.query
 
     def json_headers(self) -> dict[str, str]:
         return {**self.headers, 'Content-Type': 'application/json'}

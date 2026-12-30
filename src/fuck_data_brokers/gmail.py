@@ -141,26 +141,30 @@ class Gmail:
                     raise errors.Oops('Gmail repeated a page of mail.')
                 visited.add(token)
                 query['pageToken'] = token
-        if mailsort.config()['enabled']:
-            for label in self.sort_labels():
-                query = {'labelIds': label, 'q': 'after:' + str(max(0, int(since))), 'maxResults': 100}
-                visited = set()
-                while True:
-                    page = mailapi.request(self.host, self.base + '/messages?' + urlencode(query), self.headers)
-                    for item in page.get('messages', []):
-                        path = self.base + '/messages/' + mailapi.message_id(item['id'])
-                        head = mailapi.request(self.host, path + '?' + metadata, self.headers)
-                        fields = {entry['name'].lower(): entry['value'] for entry in head['payload']['headers']}
-                        thread = ' '.join(entry['value'] for entry in head['payload']['headers'] if entry['name'].lower() in ('in-reply-to', 'references'))
-                        yield (fields.get('from'), fields.get('subject'), fields.get('message-id'), int(head['internalDate']) / 1000, thread,
-                               lambda path=path: self.download(path), item['id'])
-                    token = page.get('nextPageToken')
-                    if not token:
-                        break
-                    if token in visited:
-                        raise errors.Oops('Gmail repeated a page of mail.')
-                    visited.add(token)
-                    query['pageToken'] = token
+
+    @mailapi.message_list
+    def filed_messages(self, since: float) -> Iterator[MailItem]:
+        """Mail under the status labels, listed apart so that a fault here costs none of the replies read from the inbox."""
+        metadata = urlencode({'format': 'metadata', 'metadataHeaders': ['From', 'Subject', 'Message-ID', 'In-Reply-To', 'References']}, doseq=True)
+        for label in self.sort_labels():
+            query = {'labelIds': label, 'q': 'after:' + str(max(0, int(since))), 'maxResults': 100}
+            visited = set()
+            while True:
+                page = mailapi.request(self.host, self.base + '/messages?' + urlencode(query), self.headers)
+                for item in page.get('messages', []):
+                    path = self.base + '/messages/' + mailapi.message_id(item['id'])
+                    head = mailapi.request(self.host, path + '?' + metadata, self.headers)
+                    fields = {entry['name'].lower(): entry['value'] for entry in head['payload']['headers']}
+                    thread = ' '.join(entry['value'] for entry in head['payload']['headers'] if entry['name'].lower() in ('in-reply-to', 'references'))
+                    yield (fields.get('from'), fields.get('subject'), fields.get('message-id'), int(head['internalDate']) / 1000, thread,
+                           lambda path=path: self.download(path), item['id'])
+                token = page.get('nextPageToken')
+                if not token:
+                    break
+                if token in visited:
+                    raise errors.Oops('Gmail repeated a page of mail.')
+                visited.add(token)
+                query['pageToken'] = token
 
     def listed_labels(self) -> dict[str, str]:
         if self.labels is not None:
