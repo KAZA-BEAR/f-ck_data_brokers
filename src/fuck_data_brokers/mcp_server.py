@@ -249,7 +249,7 @@ def run_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
         out = {'new_replies': len(found), 'replies': found, **({'folders_not_found': missing} if missing else {}),
                **({'filed': report['filed'], 'filed_into': report.get('parent')} if report.get('filed') else {}),
                **({'filing_problems': report['sort_notes']} if report.get('sort_notes') else {}),
-               **({'set_aside_earlier': state.pop('to_read'), 'about_those': 'An earlier run read these and changed nothing. Tell the person to find them in their mailbox.'} if state.get('to_read') else {})}
+               **({'set_aside_earlier': state.pop('to_read'), 'about_those': 'An earlier run read these without showing them. Tell the person to find them in their mailbox.'} if state.get('to_read') else {})}
         if any(item['answer'] and item['answer'].get('to', True) for item in found):
             out.update(send_page=pages.write_send_page(state), next='Answers are written, not sent. Show them to the person and ask before fdb_send.')
     elif name == 'fdb_send':

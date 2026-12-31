@@ -8,6 +8,7 @@ maintainer asked for are added in the commits that fix them; this file holds wha
 
 import copy
 import email.message
+import imaplib
 import json
 import os
 from unittest import mock
@@ -307,6 +308,28 @@ class KeepRepliesTests(MailServerChecks):
             self.assertEqual(self.request['state'], 'acknowledged', 'what was read stays recorded')
             kinds, report = self.run_inbox(server)
             self.assertEqual((kinds, report['filed']), ([], 1), 'and it is filed on the next run')
+
+    def test_ctrl_c_while_filing_keeps_a_refusal_left_to_you(self):
+        self.request.update(state='refused', answers=['refused', 'final_notice'])
+        with ImapServer({'INBOX': [self.ack, self.mail('We cannot process your request.', '<no@x>')]}) as server:
+            with mock.patch.object(inbound, 'imap_move', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                self.run_inbox(server)
+        self.assertEqual(len(self.state['to_read']), 1, self.state['to_read'])
+        self.assertIn('final notice', self.state['to_read'][0])
+
+    def test_ctrl_c_in_the_middle_of_a_download_stops_the_run(self):
+        real = imaplib.IMAP4.readline
+        for sorting_on in (True, False):
+            mailsettings.save({'email': 'avery@example.com', 'transport': 'smtp', 'sort': {'enabled': sorting_on}})
+            with self.subTest(sorting=sorting_on), ImapServer({'INBOX': [self.link]}) as server:
+                def readline(box):
+                    line = real(box)
+                    if b'BODY[] ' in line:  # the size has come, the text has not
+                        raise KeyboardInterrupt
+                    return line
+                with mock.patch.object(imaplib.IMAP4, 'readline', readline), self.assertRaises(KeyboardInterrupt):
+                    self.run_inbox(server, copy.deepcopy(self.state))
+                self.assertNotIn('LOGOUT', server.verbs())
 
     def test_a_drop_while_still_reading_fails_as_before(self):
         with ImapServer({'INBOX': [self.done]}) as server:

@@ -131,10 +131,11 @@ def platform(sender: str) -> bool:
 LOOK = ('unconfirmed', 'stranger', 'unreadable', 'unclear')
 
 
-def set_aside(state: State, found: Iterable[dict[str, Any]], kinds: Iterable[str] = LOOK) -> None:
+def set_aside(state: State, found: Iterable[dict[str, Any]], unfiled: bool = False) -> None:
+    """Keep these for the next "inbox" to show. "unfiled" keeps every reply sorting would leave in the inbox too."""
     waiting = state.setdefault('to_read', [])
     waiting += [clock.day(clock.now()) + '  ' + item['broker'] + ': ' + item['meaning'] + (' Subject: "' + item['subject'] + '".' if item.get('subject') else '')
-                for item in found if item['kind'] in kinds]
+                for item in found if item['kind'] in LOOK or unfiled and (item['kind'] in mailsort.STAY or item.get('leave'))]
     del waiting[:-50]
 
 
@@ -479,6 +480,14 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
             found['leave'] = True  # no answer is waiting to go out, so the next move is the person's
         return found
     return {'ref': ref, 'broker': broker['name'], 'kind': 'stranger', 'answer': None, 'meaning': 'A reply came from ' + (sender or 'an unknown address') + ', which is not the broker\'s own address, so I changed nothing. Read it yourself; if it is theirs, paste it with "reply".'}
+
+
+def hang_up(box: imaplib.IMAP4) -> None:
+    """Drop the connection without signing out. After Ctrl-C in the middle of an answer, signing out would fail on what is
+    left of it, and that failure would take the place of the Ctrl-C: a scheduled run would then go on and send."""
+    box.state = 'LOGOUT'  # imaplib signs out on leaving unless it is in this state
+    with contextlib.suppress(Exception):
+        box.shutdown()
 
 
 MISSING_FOLDERS = 'Not read, because your mailbox has no folder by this name (check FDB_IMAP_FOLDERS): '
@@ -988,6 +997,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
         password = mailsettings.sendable(password or mailsettings.password(profile, 'IMAP', options))
         with contextlib.ExitStack() as session:
             box = session.enter_context(reach(connect, host, options))
+            session.push(lambda kind, *_: hang_up(box) if kind is KeyboardInterrupt else None)
             box.login(options['user'], password)
             folders = [(name, imap_folder(name)) for name in mail_folders()]
             if 'FDB_IMAP_FOLDERS' not in os.environ:
@@ -1202,7 +1212,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
             kept_ids = {mailsort.digest(ident) for ident in seen}
             kept['ids'] = {key: value for key, value in kept['ids'].items() if key in kept_ids}
         if not finished:  # the caller never gets the list, and no later run reads this mail again
-            set_aside(state, out, LOOK + mailsort.STAY if sorting['enabled'] else LOOK)
+            set_aside(state, out, unfiled=sorting['enabled'])
     if report is not None:
         report.update(filed=filed, parent=addresses.printable(filed_into), sort_notes=sort_notes)
     return out
