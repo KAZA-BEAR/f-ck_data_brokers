@@ -568,7 +568,7 @@ def do_reply(state: State, ref: str | None = None, file: str | None = None) -> N
         text = inbound.saved_reply(Path(file))
     else:
         print('Paste the reply. Finish with a line containing only a dot.')
-        text = ''.join(iter(lambda: (lambda line: '' if line.strip() == '.' else line)(sys.stdin.readline()), ''))  # type: ignore
+        text = ''.join(iter(lambda: (lambda line: '' if line.strip() == '.' else line)(prompts.piped(sys.stdin.readline())), ''))  # type: ignore
     if not ref and not replies.find_ref(state, text) and text.strip():
         maybe = replies.maybe_refs(state, text)  # issue 115: the broker rewrote the subject line and the reference went with it
         if maybe:

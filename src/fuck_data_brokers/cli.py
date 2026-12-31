@@ -120,6 +120,8 @@ def run_cli(argv: Sequence[str] | None = None) -> int | None:
         # Some wrappers have fixed settings. Keep their encoding and leave MCP output clean.
         with suppress(ValueError):
             reconfigure(errors='replace')
+    if args.command != 'mcp':  # it reads the bytes itself
+        prompts.read_pipes_as_utf8()
     if args.command in (None, 'mcp', 'update-list'):
         return menu.menu() if not args.command else mcp_server.mcp_serve() if args.command == 'mcp' else commands.do_update_list(args)
     if args.command in ('update', 'password'):  # touch no state
