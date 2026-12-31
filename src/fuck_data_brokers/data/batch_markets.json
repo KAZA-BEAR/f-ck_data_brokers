@@ -1110,6 +1110,17 @@
         }
       ]
     },
+    "more-bertelsmann-data-services": {
+      "name": "Bertelsmann Data Services GmbH",
+      "sources": [
+        {
+          "markets": [
+            "DE"
+          ],
+          "url": "https://dataservices.bertelsmann.de/privacystatement"
+        }
+      ]
+    },
     "more-bigdatacorp": {
       "name": "BigDataCorp",
       "sources": [
@@ -2212,6 +2223,17 @@
           ],
           "note": "State arrest directory with selected counties.",
           "url": "https://drunkdrivers.org/arrested-for-drunk-driving-in-wyoming-wy/"
+        }
+      ]
+    },
+    "more-dun-bradstreet-austria": {
+      "name": "Dun & Bradstreet Austria GmbH",
+      "sources": [
+        {
+          "markets": [
+            "AT"
+          ],
+          "url": "https://www.dnb.com/content/dam/web/int/at/company/datenschutz/AT_Datenschutz_Auskunftsdaten_2022-04_External_DE.pdf"
         }
       ]
     },

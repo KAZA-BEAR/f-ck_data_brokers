@@ -9,7 +9,9 @@
    "only": [
     "eu"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-31",
+   "email": "datenschutz@acxiom.com",
+   "language": "de"
   },
   {
    "name": "Acxiom Limited",
@@ -3363,6 +3365,31 @@
    "business": true,
    "checked": "2026-12-29",
    "language": "de"
+  },
+  {
+   "name": "Bertelsmann Data Services GmbH",
+   "email": "datenschutz@bertelsmann.de",
+   "website": "https://dataservices.bertelsmann.de/",
+   "rights_url": "https://dataservices.bertelsmann.de/privacystatement",
+   "evidence": "https://dataservices.bertelsmann.de/privacystatement",
+   "only": [
+    "eu"
+   ],
+   "checked": "2026-12-31",
+   "language": "de"
+  },
+  {
+   "name": "Dun & Bradstreet Austria GmbH",
+   "email": "customerservice.at@dnb.com",
+   "website": "https://www.dnb.com/de-at/",
+   "rights_url": "https://www.dnb.com/de-at/warum-dnb/datenschutz/ihre-rechte-als-betroffener/selbstauskunft-widerspruch/werbewiderspruch-fuer-privatpersonen-und-unternehmen.html",
+   "evidence": "https://www.dnb.com/content/dam/web/int/at/company/datenschutz/AT_Datenschutz_Auskunftsdaten_2022-04_External_DE.pdf",
+   "only": [
+    "eu"
+   ],
+   "business": true,
+   "checked": "2026-12-31",
+   "language": "de"
   }
  ],
  "regional": {
@@ -4757,12 +4784,15 @@
   "ĐúngKhách": "Read 2026-12-27. It sells more than 450,000 Vietnamese company contact records, but its privacy-policy and terms links both point to the contact section and there is no readable privacy policy or rights request route.",
   "Liebetrau Listservice (RAD Rheinische Agentur für Direktmarketing GmbH)": "Read 2026-12-29. A German list broker that rents out other companies' customer addresses. Its consumer page asks who sent the mailing and passes the request on to the company that keeps the address, so a letter belongs with that company.",
   "CRIF GmbH (Austria, address publisher)": "Read 2026-12-29. It also passes addresses to clients for marketing, but takes every objection at the address it uses for credit reporting, which this tool does not cover.",
-  "Dun & Bradstreet Austria GmbH": "Tried 2026-12-29. Its 2022 notice says it trades addresses for advertising, but its current privacy page could not be read, so the address for requests is not confirmed.",
   "eXotargets Data Network GmbH": "Read 2026-12-29. Its privacy page says it has no address or marketing databases of its own, works with other companies' databases, and passes requests on to the company responsible.",
   "PROLEAGION GmbH": "Read 2026-12-29. It sells consumer addresses from its own database, but its privacy page covers only visitors to its website and gives only a general address. Mesa Click and Now Marketing stayed out for the same reason.",
   "Traffego GmbH": "Read 2026-12-29. It runs prize draws under its clients' brands and hands the entries to the client and to partners named when the person agrees. It says it sells no lists.",
   "Smash Online GmbH": "Read 2026-12-29. It sends advertisers' emails to its own subscribers, and its privacy page says details go to named sponsors only when the person has agreed. Its pages do not say it sells or rents out the addresses.",
-  "Green Heads Online-Performance GmbH": "Read 2026-12-29. It sends advertisers' emails to its own subscribers, and its privacy page says details go to named sponsors only when the person has agreed. Its pages do not say it sells or rents out the addresses."
+  "Green Heads Online-Performance GmbH": "Read 2026-12-29. It sends advertisers' emails to its own subscribers, and its privacy page says details go to named sponsors only when the person has agreed. Its pages do not say it sells or rents out the addresses.",
+  "Trebbau direct media GmbH": "Read 2026-12-31. A German list broker that markets other companies' customer address lists and parcel inserts (https://www.trebbau.com/leistungen/adressen-beilagenvermarktung); like Liebetrau Listservice and eXotargets, it mediates third-party lists rather than selling its own consumer database.",
+  "adality GmbH": "Read 2026-12-31. Its data security page (https://adality.de/unternehmen/daten-sicherheit) says its realTargeting display advertising uses anonymised cookies without storing personal details such as name or email address.",
+  "Adtargeting GmbH": "Read 2026-12-31. Its privacy policy (https://www.adtargeting.de/datenschutz.html) is a generic website privacy notice and its site (https://www.adtargeting.de/) does not state that it sells or rents personal data lists.",
+  "Dealfront Group GmbH": "Read 2026-12-31. Already on the California and Texas registry lists (ca-1528)."
  },
  "dead": {
   "americantresurytaxsolutions@gmail.com": "Checked 2026-11-29. Gmail answers 550 5.1.1: the account does not exist. Texas lists it for American Treasury Tax Solutions; see \"found\".",
