@@ -307,26 +307,15 @@ class BrokerListTests(FdbCase):
             for market in ('AT', 'CH', 'DE', 'SE'):
                 self.assertEqual(key in coverage.reviewed(market), market in markets, (key, market))
         looked_at = json.loads(registry.MORE_LIST.read_text(encoding='utf-8'))['looked_at']
-        for name in ('CRIF GmbH (Austria, address publisher)', 'Liebetrau Listservice (RAD Rheinische Agentur für Direktmarketing GmbH)'):
+        for name in ('CRIF GmbH (Austria, address publisher)', 'Dun & Bradstreet Austria GmbH', 'Liebetrau Listservice (RAD Rheinische Agentur für Direktmarketing GmbH)'):
             self.assertIn(name, looked_at)
-        self.assertNotIn('Dun & Bradstreet Austria GmbH', looked_at, 'checked, then added: not both')
 
-    def test_dach_broker_additions_and_acxiom_email_route(self):
+    def test_acxiom_germany_takes_requests_by_email_too(self):
         registry.MORE_LIST = self.more
-        bundled = json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
-        found = registry.read_more()
-        for key, address, only, markets, business in (
-                ('more-acxiom-deutschland', ('datenschutz', 'acxiom.com'), ['eu'], ('DE',), False),
-                ('more-bertelsmann-data-services', ('datenschutz', 'bertelsmann.de'), ['eu'], ('DE',), False),
-                ('more-dun-bradstreet-austria', ('customerservice.at', 'dnb.com'), ['eu'], ('AT',), True)):
-            self.assertEqual(found[key], bundled[key], key)
-            self.assertEqual((tuple(found[key]['email'].split('@')), found[key]['only'], found[key].get('business', False), found[key].get('language')), (address, only, business, 'de'), key)
-            for market in ('AT', 'CH', 'DE', 'SE'):
-                self.assertEqual(key in coverage.reviewed(market), market in markets, (key, market))
-        self.assertEqual(found['more-acxiom-deutschland']['rights_url'], 'https://www.acxiom.de/datenschutzanfragen/')
-        looked_at = json.loads(registry.MORE_LIST.read_text(encoding='utf-8'))['looked_at']
-        for name in ('Trebbau direct media GmbH', 'adality GmbH', 'Adtargeting GmbH', 'Dealfront Group GmbH'):
-            self.assertIn(name, looked_at)
+        entry = registry.read_more()['more-acxiom-deutschland']
+        self.assertEqual(entry, json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']['more-acxiom-deutschland'])
+        self.assertEqual((entry['email'].split('@'), entry['only'], entry['language']), (['datenschutz', 'acxiom.com'], ['eu'], 'de'))
+        self.assertEqual(entry['rights_url'], 'https://www.acxiom.de/datenschutzanfragen/', 'the form stays the other way in')
 
     def test_german_language_sellers_reported_on_issue_320(self):
         registry.MORE_LIST = self.more

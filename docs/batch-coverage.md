@@ -12,7 +12,7 @@ Run `python fuck_data_brokers.py optout-all --preview` to see eligible names, em
 * Missing geographic restrictions never qualify a broker. An EEA-wide preview without a country requires evidence across all 30 countries. The US-wide list requires nationwide coverage. Choosing a state or country adds local entries. **Anywhere else** requires a recognised country or territory. It never means every broker.
 * The source table uses two-letter market codes, plus `US-XX` for a US state or DC and `CA-QC` for Quebec. `CA` means Canada. US nationwide entries apply to states. DC needs its own listing. Market codes, registration IDs and provider names can repeat when the evidence differs.
 
-The review includes **951 distinct service records** across all locations, including 934 available outside the original four markets. A provider can have several routes. The counts below overlap and should not be added together.
+The review includes **946 distinct service records** across all locations, including 929 available outside the original four markets. A provider can have several routes. The counts below overlap and should not be added together.
 
 ## Setup locations
 
@@ -43,10 +43,10 @@ The review includes **951 distinct service records** across all locations, inclu
 | European Union, Norway, Iceland or Liechtenstein (without further detail) | 0 | 0 | 0 |
 | Spain | 20 | 3 | 0 |
 | Austria | 8 | 0 | 0 |
-| Germany | 20 | 3 | 0 |
+| Germany | 19 | 3 | 0 |
 | Netherlands | 4 | 1 | 0 |
 | Sweden | 8 | 5 | 0 |
-| France | 35 | 5 | 0 |
+| France | 31 | 5 | 0 |
 | United Kingdom | 41 | 6 | 0 |
 | Brazil | 6 | 3 | 0 |
 | Australia | 10 | 5 | 0 |
@@ -152,8 +152,8 @@ Use a full state name or a code such as `US-OH`.
 | Denmark | 3 | 3 | 0 |
 | Estonia | 2 | 0 | 0 |
 | Finland | 3 | 3 | 0 |
-| France | 35 | 5 | 0 |
-| Germany | 20 | 3 | 0 |
+| France | 31 | 5 | 0 |
+| Germany | 19 | 3 | 0 |
 | Greece | 2 | 1 | 0 |
 | Hungary | 2 | 1 | 0 |
 | Iceland | 4 | 0 | 0 |
@@ -207,7 +207,6 @@ The batch leaves these out unless you choose otherwise. Run `optout-all --everyo
 * Corpdata Ltd
 * Data HQ Limited
 * Datagma
-* Dun & Bradstreet Austria GmbH
 * Dun & Bradstreet China
 * Dun & Bradstreet Deutschland GmbH
 * Dun & Bradstreet Hong Kong

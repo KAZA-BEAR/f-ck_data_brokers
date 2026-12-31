@@ -2321,46 +2321,6 @@
    "checked": "2026-12-31"
   },
   {
-   "name": "REDER (L'Homme Moderne, La Femme Moderne, Sedao)",
-   "email": "rgpd@lhommemoderne.fr",
-   "website": "https://www.lhommemoderne.fr",
-   "evidence": "https://www.lhommemoderne.fr/content/109-reglement-general-sur-la-protection-des-donnees",
-   "only": [
-    "eu"
-   ],
-   "checked": "2026-12-31"
-  },
-  {
-   "name": "TRADITIONS DU PERIGORD",
-   "email": "rgpd@traditionsduperigord.com",
-   "website": "https://www.traditions-perigord.com",
-   "evidence": "https://www.traditions-perigord.com/content/18-reglement-general-sur-la-protection-des-donnees",
-   "only": [
-    "eu"
-   ],
-   "checked": "2026-12-31"
-  },
-  {
-   "name": "LEON FARGUES (Jours Heureux, Nicole Bernard, Au Village)",
-   "email": "rgpd@leonfargues.fr",
-   "website": "https://www.leonfargues.fr",
-   "evidence": "https://www.leonfargues.fr/content/18-charte-de-protection-des-donnees",
-   "only": [
-    "eu"
-   ],
-   "checked": "2026-12-31"
-  },
-  {
-   "name": "Viniphile (Les Vignobles Lalande Moreau)",
-   "email": "rgpd@viniphile.fr",
-   "website": "https://www.viniphile.fr",
-   "evidence": "https://www.viniphile.fr/content/32-politique-de-confidentialite",
-   "only": [
-    "eu"
-   ],
-   "checked": "2026-12-31"
-  },
-  {
    "name": "Art Gallery France (Sélection Reader's Digest)",
    "email": "servicedata@selectionrd.com",
    "website": "https://www.selectionclic.com",
@@ -3464,31 +3424,6 @@
    ],
    "business": true,
    "checked": "2026-12-29",
-   "language": "de"
-  },
-  {
-   "name": "Bertelsmann Data Services GmbH",
-   "email": "datenschutz@bertelsmann.de",
-   "website": "https://dataservices.bertelsmann.de/",
-   "rights_url": "https://dataservices.bertelsmann.de/privacystatement",
-   "evidence": "https://dataservices.bertelsmann.de/privacystatement",
-   "only": [
-    "eu"
-   ],
-   "checked": "2026-12-31",
-   "language": "de"
-  },
-  {
-   "name": "Dun & Bradstreet Austria GmbH",
-   "email": "customerservice.at@dnb.com",
-   "website": "https://www.dnb.com/de-at/",
-   "rights_url": "https://www.dnb.com/de-at/warum-dnb/datenschutz/ihre-rechte-als-betroffener/selbstauskunft-widerspruch/werbewiderspruch-fuer-privatpersonen-und-unternehmen.html",
-   "evidence": "https://www.dnb.com/content/dam/web/int/at/company/datenschutz/AT_Datenschutz_Auskunftsdaten_2022-04_External_DE.pdf",
-   "only": [
-    "eu"
-   ],
-   "business": true,
-   "checked": "2026-12-31",
    "language": "de"
   }
  ],
@@ -4893,10 +4828,16 @@
   "Traffego GmbH": "Read 2026-12-29. It runs prize draws under its clients' brands and hands the entries to the client and to partners named when the person agrees. It says it sells no lists.",
   "Smash Online GmbH": "Read 2026-12-29. It sends advertisers' emails to its own subscribers, and its privacy page says details go to named sponsors only when the person has agreed. Its pages do not say it sells or rents out the addresses.",
   "Green Heads Online-Performance GmbH": "Read 2026-12-29. It sends advertisers' emails to its own subscribers, and its privacy page says details go to named sponsors only when the person has agreed. Its pages do not say it sells or rents out the addresses.",
-  "Trebbau direct media GmbH": "Read 2026-12-31. A German list broker that markets other companies' customer address lists and parcel inserts (https://www.trebbau.com/leistungen/adressen-beilagenvermarktung); like Liebetrau Listservice and eXotargets, it mediates third-party lists rather than selling its own consumer database.",
-  "adality GmbH": "Read 2026-12-31. Its data security page (https://adality.de/unternehmen/daten-sicherheit) says its realTargeting display advertising uses anonymised cookies without storing personal details such as name or email address.",
+  "Trebbau direct media GmbH": "Read 2026-12-31. A German list broker that finds and arranges other companies' address lists and parcel inserts (https://www.trebbau.com/leistungen/adressen-beilagenvermarktung). Those companies own the addresses and decide who may use them, as with Liebetrau Listservice and eXotargets.",
+  "adality GmbH": "Read 2026-12-31. Its data security page (https://adality.de/unternehmen/daten-sicherheit) says its display advertising uses anonymised cookies without a name or email address. Its CRM onboarding matches a client's own customer data or AZ Direct data, and AZ Direct is on the list. Nothing read says it sells or rents out data itself.",
   "Adtargeting GmbH": "Read 2026-12-31. Its privacy policy (https://www.adtargeting.de/datenschutz.html) is a generic website privacy notice and its site (https://www.adtargeting.de/) does not state that it sells or rents personal data lists.",
-  "Dealfront Group GmbH": "Read 2026-12-31. Already on the California and Texas registry lists (ca-1528)."
+  "Dealfront Group GmbH": "Read 2026-12-31. Already on the California and Texas registry lists (ca-1528).",
+  "Bertelsmann Data Services GmbH": "Read 2026-12-31. It makes a common ID so that the Bertelsmann companies taking part can share customer data for advertising (https://dataservices.bertelsmann.de/privacystatement), and deletes the names and contact details once the ID exists. Nothing read says data goes to companies outside the group, as with Poste Italiane.",
+  "Dun & Bradstreet Austria GmbH": "Tried 2026-12-29. Its 2022 notice says it trades addresses for advertising, but its current privacy page could not be read, so the address for requests is not confirmed. Reported again 2026-12-31 with an address for objections; the site answered with a bot check, so it is still not confirmed here.",
+  "REDER": "Reported 2026-12-31 as renting or exchanging customer data (https://www.lhommemoderne.fr/content/109-reglement-general-sur-la-protection-des-donnees). The site refused the check, so the page and its address for requests are not confirmed here.",
+  "TRADITIONS DU PERIGORD": "Reported 2026-12-31 as renting or exchanging customer data (https://www.traditions-perigord.com/content/18-reglement-general-sur-la-protection-des-donnees). The site refused the check, so the page and its address for requests are not confirmed here.",
+  "LEON FARGUES": "Reported 2026-12-31 as renting or exchanging customer data (https://www.leonfargues.fr/content/18-charte-de-protection-des-donnees). The site refused the check, so the page and its address for requests are not confirmed here.",
+  "Viniphile": "Reported 2026-12-31 as renting or exchanging customer data (https://www.viniphile.fr/content/32-politique-de-confidentialite). The site refused the check, so the page and its address for requests are not confirmed here."
  },
  "dead": {
   "americantresurytaxsolutions@gmail.com": "Checked 2026-11-29. Gmail answers 550 5.1.1: the account does not exist. Texas lists it for American Treasury Tax Solutions; see \"found\".",
