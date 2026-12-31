@@ -622,6 +622,8 @@ def set_their_ref(state: State, ref: str, number: str) -> Request:
 
 def record_sent(state: State, refs: list[str]) -> list[str]:
     if refs == ['all']:
-        drafts = [item['ref'] for item in records.unsent(state) if item['label'] == 'request']
-        return mark_sent(state, drafts) + records.clear_mail(state, lambda item: item['ref'] in state['requests'] and regions.allowed(state, state['requests'][item['ref']]))
+        waiting = records.unsent(state)
+        drafts = [item['ref'] for item in waiting if item['label'] == 'request']
+        follow_ups = {(item['ref'], item['label']) for item in waiting if item['label'] != 'request'}
+        return mark_sent(state, drafts) + records.clear_mail(state, lambda item: (item['ref'], item['label']) in follow_ups)
     return mark_sent(state, refs)
