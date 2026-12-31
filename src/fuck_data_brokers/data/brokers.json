@@ -4874,7 +4874,8 @@
    "website": "https://www.acxiom.co.uk"
   },
   "more-acxiom-deutschland": {
-   "email": "",
+   "email": "datenschutz@acxiom.com",
+   "language": "de",
    "name": "Acxiom Deutschland GmbH",
    "only": [
     "eu"
@@ -5328,6 +5329,17 @@
    "rights_url": "https://beleader.com/es/baja",
    "source": "reported, with evidence",
    "website": "https://beleader.com"
+  },
+  "more-bertelsmann-data-services": {
+   "email": "datenschutz@bertelsmann.de",
+   "language": "de",
+   "name": "Bertelsmann Data Services GmbH",
+   "only": [
+    "eu"
+   ],
+   "rights_url": "https://dataservices.bertelsmann.de/privacystatement",
+   "source": "reported, with evidence",
+   "website": "https://dataservices.bertelsmann.de/"
   },
   "more-bigdatacorp": {
    "email": "lgpd@bigdatacorp.com.br",
@@ -6025,6 +6037,18 @@
    "rights_url": "https://drunkdrivers.org/remove-my-info/",
    "source": "reported, with evidence",
    "website": "https://drunkdrivers.org"
+  },
+  "more-dun-bradstreet-austria": {
+   "business": true,
+   "email": "customerservice.at@dnb.com",
+   "language": "de",
+   "name": "Dun & Bradstreet Austria GmbH",
+   "only": [
+    "eu"
+   ],
+   "rights_url": "https://www.dnb.com/de-at/warum-dnb/datenschutz/ihre-rechte-als-betroffener/selbstauskunft-widerspruch/werbewiderspruch-fuer-privatpersonen-und-unternehmen.html",
+   "source": "reported, with evidence",
+   "website": "https://www.dnb.com/de-at/"
   },
   "more-dun-bradstreet-czech-republic-and-slovakia": {
    "email": "gdpr.cz@dnb.com",
