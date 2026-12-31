@@ -2237,6 +2237,17 @@
         }
       ]
     },
+    "more-dun-bradstreet-austria": {
+      "name": "Dun & Bradstreet Austria GmbH",
+      "sources": [
+        {
+          "markets": [
+            "AT"
+          ],
+          "url": "https://hello.dnb.com/rs/145-JUC-481/images/AT_Datenschutz_Auskunftsdaten_2022-04_External_DE.pdf"
+        }
+      ]
+    },
     "more-dun-bradstreet-czech-republic-and-slovakia": {
       "name": "Dun & Bradstreet Czech Republic and Slovakia",
       "sources": [

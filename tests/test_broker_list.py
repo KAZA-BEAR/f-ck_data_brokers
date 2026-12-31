@@ -298,6 +298,7 @@ class BrokerListTests(FdbCase):
         found = registry.read_more()
         for key, address, only, markets, business in (
                 ('more-vsg-direktwerbung', ('office', 'vsgdirekt.at'), ['eu'], ('AT',), False),
+                ('more-dun-bradstreet-austria', ('customerservice.at', 'dnb.com'), ['eu'], ('AT',), False),  # its notice covers private people too
                 ('more-hofstetter-partners-direct-ag', ('info', 'hofstetter-partners.ch'), ['switzerland'], ('CH',), False),
                 ('more-cohaga-ag', ('info', 'cohaga.ch'), ['switzerland'], ('CH',), True),
                 ('more-address-base-kg', ('datenschutz', 'address-base.de'), ['eu', 'switzerland'], ('AT', 'CH', 'DE'), True),
@@ -307,8 +308,9 @@ class BrokerListTests(FdbCase):
             for market in ('AT', 'CH', 'DE', 'SE'):
                 self.assertEqual(key in coverage.reviewed(market), market in markets, (key, market))
         looked_at = json.loads(registry.MORE_LIST.read_text(encoding='utf-8'))['looked_at']
-        for name in ('CRIF GmbH (Austria, address publisher)', 'Dun & Bradstreet Austria GmbH', 'Liebetrau Listservice (RAD Rheinische Agentur für Direktmarketing GmbH)'):
+        for name in ('CRIF GmbH (Austria, address publisher)', 'Liebetrau Listservice (RAD Rheinische Agentur für Direktmarketing GmbH)'):
             self.assertIn(name, looked_at)
+        self.assertNotIn('Dun & Bradstreet Austria GmbH', looked_at, 'checked, then added: not both')
 
     def test_the_french_shops_confirmed_from_captures_of_their_pages_are_listed(self):
         registry.MORE_LIST = self.more

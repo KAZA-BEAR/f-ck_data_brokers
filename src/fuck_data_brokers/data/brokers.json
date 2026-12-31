@@ -6091,6 +6091,17 @@
    "source": "reported, with evidence",
    "website": "https://drunkdrivers.org"
   },
+  "more-dun-bradstreet-austria": {
+   "email": "customerservice.at@dnb.com",
+   "language": "de",
+   "name": "Dun & Bradstreet Austria GmbH",
+   "only": [
+    "eu"
+   ],
+   "rights_url": "",
+   "source": "reported, with evidence",
+   "website": "https://www.dnb.com/de-at/"
+  },
   "more-dun-bradstreet-czech-republic-and-slovakia": {
    "email": "gdpr.cz@dnb.com",
    "name": "Dun & Bradstreet Czech Republic and Slovakia",
