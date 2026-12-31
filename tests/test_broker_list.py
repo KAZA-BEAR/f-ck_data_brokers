@@ -312,6 +312,22 @@ class BrokerListTests(FdbCase):
             self.assertIn(name, looked_at)
         self.assertNotIn('Dun & Bradstreet Austria GmbH', looked_at, 'checked, then added: not both')
 
+    def test_address_base_is_only_for_germany_austria_and_switzerland(self):
+        """Its pages offer company addresses for these three countries. "eu" in "only" must not open it to the rest of the EU."""
+        key = 'more-address-base-kg'
+        broker = coverage.catalog()[1][key]
+        self.assertTrue(broker['business'], 'company addresses, so only for people who turn "business" on')
+        proof = coverage.markets()['providers'][key]
+        self.assertTrue(proof['enforce_market'])
+        self.assertEqual([source['markets'] for source in proof['sources']], [['AT', 'CH', 'DE']])
+        for place, country, allowed in (('germany', '', True), ('austria', '', True), ('switzerland', '', True),
+                                        ('eu', 'Germany', True), ('eu', 'Austria', True), ('eu', '', False),
+                                        ('eu', 'Italy', False), ('france', '', False), ('spain', '', False),
+                                        ('netherlands', '', False), ('sweden', '', False), ('uk', '', False),
+                                        ('other', 'Poland', False)):
+            profile = dict(place=place, country=country, region='')
+            self.assertEqual(coverage.permitted(profile, key, broker), allowed, (place, country))
+
     def test_the_french_shops_confirmed_from_captures_of_their_pages_are_listed(self):
         registry.MORE_LIST = self.more
         bundled = json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
