@@ -10,7 +10,7 @@ import re
 from collections.abc import Iterable
 from typing import Any
 
-from . import errors, mailsettings, tracker
+from . import errors, mailsettings
 from .shapes import MailSettings, Profile, State
 
 
@@ -125,6 +125,7 @@ def folder_path(parent: str, leaf: str, delimiter: str = '/') -> str:
 
 def status_keys() -> tuple[str, ...]:
     """Every subfolder sorting may create or touch. "answer_waiting" is only a label status shows, never a request's state."""
+    from . import tracker  # tracker imports this module
     return tuple(key for key in tracker.STATE_WORDS if key not in STAY_STATES and key != 'answer_waiting')
 
 
@@ -240,7 +241,7 @@ class Memory:
         record = self.filed.get(mark_of)
         if record is None:
             return None
-        if any(self.mail[other].get('print') == mark_of for other in self.listed):
+        if any(self.mail.get(other, {}).get('print') == mark_of for other in self.listed):  # one that could not be downloaded is listed only
             return self.put(key, mark, ident, None)
         entry = self.put(key, mark, ident, record, raw)
         entry['filed'] = True

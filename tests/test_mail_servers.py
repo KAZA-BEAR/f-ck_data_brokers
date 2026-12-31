@@ -295,6 +295,19 @@ class KeepRepliesTests(MailServerChecks):
                     if action == DROP:
                         self.assertEqual(len(report['sort_notes']), 1)
 
+    def test_ctrl_c_while_filing_keeps_the_replies_that_need_you(self):
+        stranger = raw_mail('someone@elsewhere.example', 'Re: ' + self.request['ref'], 'Who are you?', '<str@x>')
+        with ImapServer({'INBOX': [self.link, stranger, self.ack]}) as server:
+            with mock.patch.object(inbound, 'imap_move', side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                self.run_inbox(server)
+            waiting = '\n'.join(self.state['to_read'])
+            self.assertEqual(len(self.state['to_read']), 2, waiting)
+            self.assertIn('confirm', waiting.lower())
+            self.assertIn("not the broker's own address", waiting)
+            self.assertEqual(self.request['state'], 'acknowledged', 'what was read stays recorded')
+            kinds, report = self.run_inbox(server)
+            self.assertEqual((kinds, report['filed']), ([], 1), 'and it is filed on the next run')
+
     def test_a_drop_while_still_reading_fails_as_before(self):
         with ImapServer({'INBOX': [self.done]}) as server:
             server.faults['SEARCH'] = DROP
@@ -411,6 +424,25 @@ class ExactMessageTests(MailServerChecks):
         self.assertEqual(self.run_inbox(server), ([], 0))
         self.assertEqual((server.body_fetches(), server.writes()), (0, []))
 
+    def test_mail_without_an_id_is_left_unread_unless_it_is_about_a_request(self):
+        server = self.server({'INBOX': [self.mail(ACK, None)]})
+        self.assertEqual(self.run_inbox(server)[1], 1, 'a reply without a Message-ID is filed')
+        server._add('INBOX', self.mail('See you on Sunday.', None, 'aunt@family.example', 'Sunday'))
+        self.assertEqual(self.run_inbox(server), ([], 0))
+        self.assertEqual(server.body_fetches(), 0, 'mail about nothing here is never downloaded')
+
+    def test_a_message_that_cannot_be_downloaded_does_not_stop_filing(self):
+        server = self.server({'INBOX': [self.mail(ACK)]})
+        self.assertEqual(self.run_inbox(server), (['received'], 1))
+        moved_back = server.boxes['Data brokers/acknowledged'].pop().raw
+        server._add('INBOX', self.mail(DONE, '<big@x>'))
+        server._add('INBOX', moved_back)
+        server.fault_on = lambda entry: NO if entry[:3] == ('UID', 'FETCH', '102') and 'BODY.PEEK[]' in ' '.join(entry) else None  # not handed over
+        report = {}
+        inbound.inbox(self.state, 'app-password-for-test', server.connect, report=report)
+        self.assertEqual((report['sort_notes'], report['filed']), ([], 0))
+        self.assertEqual(server.contents('INBOX')[1], moved_back, 'what the person moved back stays there')
+
     def test_mail_no_longer_listed_is_forgotten(self):
         server = self.server({'INBOX': [self.mail(LINK), self.mail(DONE, '<two@x>')]})
         self.run_inbox(server)
@@ -493,6 +525,33 @@ class WaitingAnswerTests(MailServerChecks):
         records.clear_mail(self.state, lambda item: True)
         self.assertEqual(self.run_inbox(), 2)
         self.assertCountEqual(self.server.contents('Data brokers/refused'), [first, second])
+
+    def test_a_refusal_no_answer_is_written_to_stays_in_the_inbox(self):
+        broker = self.state['brokers'][self.request['broker']]
+        cases = {'off the list': lambda: broker.update(left_out='checked'), 'already done': lambda: self.request.update(state='done')}
+        for name, change in cases.items():
+            for sorting_first in (True, False):
+                with self.subTest(case=name, sorting_first=sorting_first):
+                    broker.pop('left_out', None)
+                    self.request.update(state='sent', answers=[])
+                    self.server.boxes['INBOX'].clear()
+                    change()
+                    mailsettings.save({'email': 'avery@example.com', 'transport': 'smtp', 'sort': {'enabled': sorting_first}})
+                    raw = self.refuse('<' + name.replace(' ', '-') + str(sorting_first) + '@x>')
+                    self.run_inbox()
+                    self.enable()
+                    self.assertEqual((self.run_inbox(), self.run_inbox()), (0, 0))
+                    self.assertEqual(self.server.contents('INBOX'), [raw])
+                    self.assertFalse(self.state.get('mail'))
+
+    def test_a_refusal_from_a_company_with_no_address_stays_in_the_inbox(self):
+        broker = self.state['brokers'][self.request['broker']]
+        broker.pop('email')
+        raw = raw_mail('no-reply@' + 'onetrust.com', 'Re: ' + self.request['ref'], 'We cannot process your request.', '<form@x>')
+        self.server._add('INBOX', raw)
+        self.assertEqual((self.run_inbox(), self.run_inbox()), (0, 0))
+        self.assertEqual(self.request['answers'], ['refused'])
+        self.assertEqual(self.server.contents('INBOX'), [raw])
 
     def test_a_refusal_after_the_final_notice_is_sent_stays_in_the_inbox(self):
         # Walk the real path to a sent final notice, then a further refusal: the tool writes nothing and the next move

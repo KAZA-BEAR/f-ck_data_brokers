@@ -1093,7 +1093,9 @@ def leaves_unfiled(state: State, ref: str, kind: str) -> bool:
     if kind != 'refused':
         return False
     request = state.get('requests', {}).get(ref) or {}
-    return request.get('state') == 'refused' or request.get('law') in laws.ROUTE_WITH_REFUSAL
+    broker = state.get('brokers', {}).get(request.get('broker', '')) or {}
+    answered = kind in request.get('answers', ()) and broker.get('email')
+    return not answered or request.get('state') == 'refused' or request.get('law') in laws.ROUTE_WITH_REFUSAL
 
 
 UNREAD_FOR = 5 * 60  # seconds after your answer went out in which nobody has read it yet

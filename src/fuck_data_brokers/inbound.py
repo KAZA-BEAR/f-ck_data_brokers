@@ -131,10 +131,10 @@ def platform(sender: str) -> bool:
 LOOK = ('unconfirmed', 'stranger', 'unreadable', 'unclear')
 
 
-def set_aside(state: State, found: Iterable[dict[str, Any]]) -> None:
+def set_aside(state: State, found: Iterable[dict[str, Any]], kinds: Iterable[str] = LOOK) -> None:
     waiting = state.setdefault('to_read', [])
     waiting += [clock.day(clock.now()) + '  ' + item['broker'] + ': ' + item['meaning'] + (' Subject: "' + item['subject'] + '".' if item.get('subject') else '')
-                for item in found if item.get('kind') in LOOK]
+                for item in found if item['kind'] in kinds]
     del waiting[:-50]
 
 
@@ -474,7 +474,10 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
             if replies.leaves_unfiled(state, ref, kind):
                 item['leave'] = True  # a refusal the tool could not answer stays in the inbox, however it was read
             return item
-        return replies.read_reply(state, ref, text, automatic=automatic, sender=vouched, arrived=arrived_at(message))
+        found = replies.read_reply(state, ref, text, automatic=automatic, sender=vouched, arrived=arrived_at(message))
+        if found['kind'] == 'refused' and not (found['answer'] or {}).get('draft'):
+            found['leave'] = True  # no answer is waiting to go out, so the next move is the person's
+        return found
     return {'ref': ref, 'broker': broker['name'], 'kind': 'stranger', 'answer': None, 'meaning': 'A reply came from ' + (sender or 'an unknown address') + ', which is not the broker\'s own address, so I changed nothing. Read it yourself; if it is theirs, paste it with "reply".'}
 
 
@@ -876,9 +879,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
             if key and (pick or memory.was_filed(ident)):
                 later.append((key, mark, ident, pick, download, handle, inside))
             return
-        if not pick:
-            if key and not ident and memory.was_filed(ident):
-                later.append((key, mark, ident, pick, download, handle, inside))
+        if not pick:  # never downloaded: with no Message-ID either, nothing ties it to a request or to mail filed before
             return
         raw = download()
         if raw is None:
@@ -954,7 +955,6 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
 
                     for *head, download, provider_id in client.messages(first - clock.DAY):
                         look(memory, provider_id, head, download, provider_id)
-                    finished = True  # from here on the replies are kept, whatever sorting runs into
                     try:
                         for *head, download, provider_id in client.filed_messages(first - clock.DAY):
                             look(memory, provider_id, head, for_filing(memory, provider_id, str(head[2] or '').strip(), download), provider_id, inside=True)
@@ -1144,7 +1144,6 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
             for folder, wire in folders:
                 read_folder(folder, wire)
             if memory:
-                finished = True  # from here on the replies are kept, whatever sorting runs into
                 gone = False
                 try:
                     if sent:
@@ -1203,7 +1202,7 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
             kept_ids = {mailsort.digest(ident) for ident in seen}
             kept['ids'] = {key: value for key, value in kept['ids'].items() if key in kept_ids}
         if not finished:  # the caller never gets the list, and no later run reads this mail again
-            set_aside(state, out)
+            set_aside(state, out, LOOK + mailsort.STAY if sorting['enabled'] else LOOK)
     if report is not None:
         report.update(filed=filed, parent=addresses.printable(filed_into), sort_notes=sort_notes)
     return out
