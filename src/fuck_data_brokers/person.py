@@ -259,21 +259,23 @@ MORE = [(('california',), DROP_TIP),  # more than brokers: each step is free, an
         (('austria',), 'The free WKO Robinsonliste covers personally addressed advertising mail from address publishers and direct marketing companies based in Austria. '
                        'WKO shares the contact details you register with those firms so they can suppress your address. '
                        'It does not cover unaddressed leaflets, email or companies based abroad. Register yourself at https://www.wko.at/robinsonliste'),
-        (('germany',), 'The free DDV-Robinsonliste covers addressed advertising mail in Germany for 5 years. '
+        (('germany',), 'The free DDV-Robinsonliste covers personally addressed advertising mail from companies you are not a customer of, for at least 5 years. '
                        'The DDV shares the name and postal address you register with participating advertisers so they can suppress your address before mailing. '
                        'Checking the list is binding only on DDV members and voluntary for other companies. '
                        'Register yourself online or by post at https://www.ichhabediewahl.de/'),
         (('germany',), 'Under section 50(5) of the Bundesmeldegesetz (BMG), you can ask your local registration office (Meldebehörde), free of charge, '
-                       'to block population-register disclosures to political parties and voter groups before elections (section 50(1)) '
-                       'and for age or marriage anniversaries (section 50(2)). '
+                       'to block population-register disclosures to parties, voter groups and others putting forward candidates in the six months before an election or vote (section 50(1)), '
+                       'and to elected representatives, press and broadcasters about birthdays or wedding anniversaries (section 50(2)). '
+                       'It does not stop simple register lookups (section 44), which may not be used for advertising or address trading. '
                        'https://www.gesetze-im-internet.de/bmg/__50.html'),
         (('germany',), 'See what German credit bureaus (such as SCHUFA and other Auskunfteien) hold on you: '
                        'you can request a free data copy under GDPR Article 15 rather than paying for commercial reports. '
                        'The Verbraucherzentrale explains how to request free copies at '
-                       'https://www.verbraucherzentrale.de/wissen/digitale-welt/datenschutz/schufa-auskunft-so-verlangen-sie-auskunft-bei-schufa-co-12756'),
-        (('switzerland',), 'The free SDV Robinsonliste covers addressed advertising mail for individuals living in Switzerland (and Liechtenstein). '
-                           'Checking the list is binding on members of the Swiss Dialogmarketing Verband (SDV); each person registers separately, '
+                       'https://www.verbraucherzentrale.de/wissen/digitale-welt/datenschutz/so-verlangen-sie-auskunft-bei-schufa-co-12756'),
+        (('switzerland',), 'The free SDV Robinsonliste covers addressed advertising mail for people living in Switzerland. '
+                           'Checking the list is binding on members of the Schweizer Dialogmarketing Verband (SDV). Companies you are a customer of can still write to you. Each person registers separately, '
                            'entries are confirmed by postcard and take about 2 to 3 months to take effect. '
+                           'The SDV names the companies that receive the list at https://sdv-konsumenteninfo.ch/robinsonliste-nutzer/ . '
                            'Register online or by post at https://sdv-konsumenteninfo.ch/robinsonliste'),
         (('switzerland',), 'To block advertising use of your published phone number and address, ask Swisscom Directories AG (local.ch) to add a star entry (*) to your directory listing. '
                            'The FDPIC explains both the star entry and the SDV Robinsonliste at https://www.edoeb.admin.ch/de/werbung-marketing'),

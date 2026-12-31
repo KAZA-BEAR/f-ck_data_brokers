@@ -345,14 +345,15 @@ REGULATOR = {
                 'Complaints are normally free. The DSB can decline cases unrelated to data protection or charge up to EUR 400. '
                 'Use the general complaint form, post or email. See https://dsb.gv.at/eingabe-an-die-dsb/beschwerde for the requirements '
                 'and https://dsb.gv.at/eingabe-an-die-dsb/formulare for the forms.'),
-    # Section 40(1) BDSG and the BfDI's directory of German state data protection authorities, read 2026-12-31.
+    # Sections 9, 19(2) and 40(1) BDSG and the BfDI's page on who takes a complaint, read 2026-12-31.
     'de_gdpr': ('the competent German state data protection authority (Landesdatenschutzbehörde)',
                 'Under GDPR Article 77, you can complain to a data protection authority where you live, work or where the breach happened. '
                 'In Germany, private companies such as data brokers and address traders are supervised by the state data protection authorities '
-                'under section 40(1) of the BDSG (https://www.gesetze-im-internet.de/bdsg_2018/__40.html ), not by the federal commissioner (BfDI), '
-                'who supervises federal public bodies as well as telecommunications and postal service providers. '
-                'Find the competent state authority and its complaint contact in the BfDI directory: '
-                'https://www.bfdi.bund.de/DE/Service/Anschriften/Laender/Laender-text.html . '
+                'under section 40(1) of the BDSG (https://www.gesetze-im-internet.de/bdsg_2018/__40.html ). '
+                'The federal commissioner (BfDI) supervises federal public bodies, and telecommunications and postal providers only for those services. '
+                'The BfDI explains who is responsible and links every state authority: '
+                'https://www.bfdi.bund.de/DE/Buerger/Inhalte/Allgemein/Datenschutz/BeschwerdeBeiDatenschutzbehoereden.html . '
+                'An authority that is not responsible passes your complaint on (section 19(2) of the BDSG). '
                 'Attach your request (your letter) and any reply.'),
     # The AP's pages on complaints and on how it handles them, and articles 4, 35 and 36 of the Uitvoeringswet AVG, as in force from 1 September 2026.
     'nl_gdpr': ('the Autoriteit Persoonsgegevens (AP)',

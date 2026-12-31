@@ -158,6 +158,7 @@ class LetterTests(FdbCase):
         for words in ('SDV Robinsonliste', 'https://sdv-konsumenteninfo.ch/robinsonliste', '2 to 3 months', 'postcard', 'star entry', 'https://www.edoeb.admin.ch/de/werbung-marketing'):
             self.assertIn(words, swiss_steps)
         self.assertNotIn('wko.at/robinsonliste', swiss_steps)
+        self.assertNotIn('Liechtenstein', swiss_steps, 'the SDV takes private people who live in Switzerland only')
         mexico = self.sent_request('mexico')
         for words in ('Article 24', 'Article 7', 'twenty business days', 'fifteen business days', 'Article 34', 'Article 28'):
             self.assertIn(words, mexico['body'])
@@ -475,9 +476,9 @@ class LetterTests(FdbCase):
         self.assertIn('de_gdpr', laws.EU_LETTER)
         self.assertNotIn('@', laws.REGULATOR['de_gdpr'][1], 'no email address in the complaint route: the leak check flags a real one')
         steps = ' '.join(person.more(self.state))
-        for words in ('DDV-Robinsonliste', 'https://www.ichhabediewahl.de/', '5 years', 'shares the name and postal address', 'voluntary',
-                      'Bundesmeldegesetz', 'section 50(5)', 'https://www.gesetze-im-internet.de/bmg/__50.html',
-                      'GDPR Article 15', 'SCHUFA', 'https://www.verbraucherzentrale.de/wissen/digitale-welt/datenschutz/schufa-auskunft-so-verlangen-sie-auskunft-bei-schufa-co-12756'):
+        for words in ('DDV-Robinsonliste', 'https://www.ichhabediewahl.de/', 'at least 5 years', 'not a customer of', 'shares the name and postal address', 'voluntary',
+                      'Bundesmeldegesetz', 'section 50(5)', 'putting forward candidates', 'press and broadcasters', 'section 44', 'https://www.gesetze-im-internet.de/bmg/__50.html',
+                      'GDPR Article 15', 'SCHUFA', 'https://www.verbraucherzentrale.de/wissen/digitale-welt/datenschutz/so-verlangen-sie-auskunft-bei-schufa-co-12756'):
             self.assertIn(words, steps)
         self.assertNotIn('Postfilter', steps)
         self.assertNotIn('wko.at/robinsonliste', steps)
@@ -496,7 +497,8 @@ class LetterTests(FdbCase):
         complaint, = tracker.chase(self.state)['complaints']
         self.assertIn('Landesdatenschutzbehörde', complaint['regulator'])
         for words in ('GDPR Article 77', 'section 40(1) of the BDSG', 'https://www.gesetze-im-internet.de/bdsg_2018/__40.html',
-                      'BfDI', 'telecommunications and postal', 'https://www.bfdi.bund.de/DE/Service/Anschriften/Laender/Laender-text.html',
+                      'BfDI', 'telecommunications and postal providers only for those services', 'section 19(2) of the BDSG',
+                      'https://www.bfdi.bund.de/DE/Buerger/Inhalte/Allgemein/Datenschutz/BeschwerdeBeiDatenschutzbehoereden.html',
                       'your request (your letter) and any reply'):
             self.assertIn(words, complaint['how'])
         self.assertEqual(self.state['mail'], [])
