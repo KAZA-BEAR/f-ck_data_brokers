@@ -3134,6 +3134,17 @@
         }
       ]
     },
+    "more-leon-fargues-jours-heureux-nicole-bernard-au-village": {
+      "name": "LEON FARGUES (Jours Heureux, Nicole Bernard, Au Village)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.leonfargues.fr/content/18-charte-de-protection-des-donnees"
+        }
+      ]
+    },
     "more-licensedata": {
       "name": "LicenseData",
       "sources": [
@@ -4040,6 +4051,17 @@
         }
       ]
     },
+    "more-reder-l-homme-moderne-la-femme-moderne-sedao": {
+      "name": "REDER (L'Homme Moderne, La Femme Moderne, Sedao)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.lhommemoderne.fr/content/109-reglement-general-sur-la-protection-des-donnees"
+        }
+      ]
+    },
     "more-reveal-phone-owner": {
       "name": "Reveal Phone Owner",
       "sources": [
@@ -4427,6 +4449,17 @@
         }
       ]
     },
+    "more-traditions-du-perigord": {
+      "name": "TRADITIONS DU PERIGORD",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.traditions-perigord.com/content/18-reglement-general-sur-la-protection-des-donnees"
+        }
+      ]
+    },
     "more-truecaller-india": {
       "name": "Truecaller India",
       "sources": [
@@ -4522,6 +4555,17 @@
             "GB"
           ],
           "url": "https://veriform.co.uk/privacy-policy.php"
+        }
+      ]
+    },
+    "more-viniphile-les-vignobles-lalande-moreau": {
+      "name": "Viniphile (Les Vignobles Lalande Moreau)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.viniphile.fr/content/32-politique-de-confidentialite"
         }
       ]
     },
