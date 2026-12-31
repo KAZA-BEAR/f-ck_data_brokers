@@ -2275,6 +2275,106 @@
    "checked": "2026-12-24"
   },
   {
+   "name": "myLIST",
+   "email": "dpo@mylist.fr",
+   "website": "https://www.mylist.fr",
+   "evidence": "https://www.mylist.fr/rgpd/",
+   "only": [
+    "eu"
+   ],
+   "checked": "2026-12-31"
+  },
+  {
+   "name": "Klarsen",
+   "email": "contact@klarsen.com",
+   "website": "https://www.klarsen.com",
+   "evidence": "https://www.klarsen.com/legal/politique-confidentialite.pdf",
+   "only": [
+    "eu"
+   ],
+   "checked": "2026-12-31"
+  },
+  {
+   "name": "Damart",
+   "email": "infodamart@damart.com",
+   "website": "https://www.damart.fr",
+   "evidence": "https://www.damart.fr/donnees-personnelles-et-cookies",
+   "only": [
+    "eu"
+   ],
+   "checked": "2026-12-31"
+  },
+  {
+   "name": "FL EDITIONS (France Loisirs)",
+   "email": "dpo@france-loisirs.com",
+   "website": "https://www.franceloisirs.com",
+   "evidence": "https://www.franceloisirs.com/content/6-vie-privee",
+   "only": [
+    "eu"
+   ],
+   "checked": "2026-12-31"
+  },
+  {
+   "name": "REDER (L'Homme Moderne, La Femme Moderne, Sedao)",
+   "email": "rgpd@lhommemoderne.fr",
+   "website": "https://www.lhommemoderne.fr",
+   "evidence": "https://www.lhommemoderne.fr/content/109-reglement-general-sur-la-protection-des-donnees",
+   "only": [
+    "eu"
+   ],
+   "checked": "2026-12-31"
+  },
+  {
+   "name": "TRADITIONS DU PERIGORD",
+   "email": "rgpd@traditionsduperigord.com",
+   "website": "https://www.traditions-perigord.com",
+   "evidence": "https://www.traditions-perigord.com/content/18-reglement-general-sur-la-protection-des-donnees",
+   "only": [
+    "eu"
+   ],
+   "checked": "2026-12-31"
+  },
+  {
+   "name": "LEON FARGUES (Jours Heureux, Nicole Bernard, Au Village)",
+   "email": "rgpd@leonfargues.fr",
+   "website": "https://www.leonfargues.fr",
+   "evidence": "https://www.leonfargues.fr/content/18-charte-de-protection-des-donnees",
+   "only": [
+    "eu"
+   ],
+   "checked": "2026-12-31"
+  },
+  {
+   "name": "Viniphile (Les Vignobles Lalande Moreau)",
+   "email": "rgpd@viniphile.fr",
+   "website": "https://www.viniphile.fr",
+   "evidence": "https://www.viniphile.fr/content/32-politique-de-confidentialite",
+   "only": [
+    "eu"
+   ],
+   "checked": "2026-12-31"
+  },
+  {
+   "name": "Art Gallery France (Sélection Reader's Digest)",
+   "email": "servicedata@selectionrd.com",
+   "website": "https://www.selectionclic.com",
+   "evidence": "https://www.selectionclic.com/donnees-personnelles/",
+   "only": [
+    "eu"
+   ],
+   "checked": "2026-12-31"
+  },
+  {
+   "name": "Malesherbes Publications (La Vie)",
+   "website": "https://www.lavie.fr",
+   "rights_url": "https://dpo.lavie.fr/contact",
+   "evidence": "https://www.lavie.fr/pages/confidentialite",
+   "only": [
+    "eu"
+   ],
+   "checked": "2026-12-31"
+  },
+  {
    "name": "Assurland",
    "email": "donneespersonnelles@assurland.com",
    "website": "https://www.assurland.com",
@@ -4645,6 +4745,10 @@
   "Direct Fichiers": "Read 2026-12-08. A French list broker that says it neither holds nor hosts any data; it sources files from other suppliers for each order.",
   "CALOGA": "Read 2026-12-08. A French list broker fined by the CNIL on 15 May 2025 (SAN-2025-002); the CNIL notice says it stopped all activity in 2024.",
   "Edgewhere": "Read 2026-12-08. A French trusted third party for its clients' customer data; its policy says it works as their processor and sends people to those clients to exercise their rights.",
+  "Blancheporte": "Read 2026-12-31. Its terms say it may share postal details with some commercial partners for mail offers. The page read does not say it sells or rents out the data.",
+  "Cyrillus SAS": "Read 2026-12-31. Its privacy policy says details may be passed to its commercial partners unless you object. The page read does not say it sells or rents out the data.",
+  "Daxon (MOVITEX SAS)": "Read 2026-12-31. Its data page says details may be passed to its commercial partners. The page read does not say it sells or rents out the data.",
+  "Helline (Witt Group France)": "Read 2026-12-31. Its terms say the data may also be passed to third parties. The page read does not say it sells or rents out the data.",
   "Mesa Click S.r.l.": "Read 2026-12-08. It rents consumer lists of mobile numbers and email addresses, but its privacy notice covers only users of its own website: requests go in writing to the company, whose only address is its general one (privacy@mesaclick.com is only for asking the list of processors). Now Marketing stayed out for the same reason.",
   "ChexSystems (chexsystems.com)": "Tried 2026-12-08. Status 403 on the home page. Reported in issue 92 as a consumer reporting agency; credit reporting, which this tool does not cover.",
   "Clarity Services (clarityservices.com)": "Read 2026-12-08. Experian's Clarity Services sells FCRA-regulated reports and scores to lenders: credit reporting, which this tool does not cover.",
