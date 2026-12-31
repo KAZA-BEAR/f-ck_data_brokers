@@ -1168,7 +1168,8 @@ def read_reply(state: State, ref: str | None, text: str, automatic: bool = False
     # "done", "nothing held", a bounce or a new address leaves nothing to send. "Received", a link to click or a reply
     # nobody can read changes nothing, so the mail waiting for them stays.
     unread = answers_nothing(request, broker, kind, automatic, arrived)
-    out_of_date = bool(moved) or kind in ('done', 'no_record', 'bounced') or kind in templates.ANSWERS and not unread
+    already_submitted = kind == 'use_form' and request['state'] != 'form' and any(re.search(r'\bform submitted\b', line, re.I) for line in request['log'])
+    out_of_date = bool(moved) or kind in ('done', 'no_record', 'bounced') or kind in templates.ANSWERS and not settled and not unread and not already_submitted
     if out_of_date:  # what they say now replaces it; it is set aside, never counted as sent
         records.clear_mail(state, lambda item: item['ref'] == ref, sent=False)
     if moved:  # only an address on the broker's own domain is believed; anything else could be anyone
@@ -1193,7 +1194,7 @@ def read_reply(state: State, ref: str | None, text: str, automatic: bool = False
         result['meaning'] = ('They said this before, and you answered. ' + ('This one was sent by an automatic responder' if automatic else 'This one came before anyone there could have read your answer')
                              + ', so it is no second refusal. Nothing changes and nothing is sent; the clock keeps running.')
         records.log(request, 'Not counted as a second ' + kind + ': ' + ('an automatic responder sent it.' if automatic else 'it came before anyone could have read your answer.'))
-    elif kind == 'use_form' and request['state'] != 'form' and any(re.search(r'\bform submitted\b', line, re.I) for line in request['log']):
+    elif already_submitted:
         # Their form already went in, so a second "use our form" reply changes nothing. Such a reply is often a new copy
         # of their autoreply, and a move back to the forms page asks for the form twice and restarts the clock.
         result['meaning'] = 'They point to their web form again, but it was already submitted, so nothing changes.'
