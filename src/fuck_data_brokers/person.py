@@ -259,6 +259,18 @@ MORE = [(('california',), DROP_TIP),  # more than brokers: each step is free, an
         (('austria',), 'The free WKO Robinsonliste covers personally addressed advertising mail from address publishers and direct marketing companies based in Austria. '
                        'WKO shares the contact details you register with those firms so they can suppress your address. '
                        'It does not cover unaddressed leaflets, email or companies based abroad. Register yourself at https://www.wko.at/robinsonliste'),
+        (('germany',), 'The free DDV-Robinsonliste covers addressed advertising mail in Germany for 5 years. '
+                       'The DDV shares the name and postal address you register with participating advertisers so they can suppress your address before mailing. '
+                       'Checking the list is binding only on DDV members and voluntary for other companies. '
+                       'Register yourself online or by post at https://www.ichhabediewahl.de/'),
+        (('germany',), 'Under section 50(5) of the Bundesmeldegesetz (BMG), you can ask your local registration office (Meldebehörde), free of charge, '
+                       'to block population-register disclosures to political parties and voter groups before elections (section 50(1)) '
+                       'and for age or marriage anniversaries (section 50(2)). '
+                       'https://www.gesetze-im-internet.de/bmg/__50.html'),
+        (('germany',), 'See what German credit bureaus (such as SCHUFA and other Auskunfteien) hold on you: '
+                       'you can request a free data copy under GDPR Article 15 rather than paying for commercial reports. '
+                       'The Verbraucherzentrale explains how to request free copies at '
+                       'https://www.verbraucherzentrale.de/wissen/digitale-welt/datenschutz/schufa-auskunft-so-verlangen-sie-auskunft-bei-schufa-co-12756'),
         (('netherlands',), 'The free Postfilter register covers unsolicited addressed advertising mail. '
                            'Postfilter shares the address you register, and your name if you add it, with participating companies and organisations so they can remove you from their mailing files. '
                            'It does not cover unaddressed leaflets. A company you are a customer of can still send advertising until you object to that company directly. '
