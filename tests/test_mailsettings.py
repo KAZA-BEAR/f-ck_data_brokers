@@ -203,3 +203,25 @@ class MailSettingsTests(FdbCase):
             mailsettings.save(settings, 'fake')
             self.assertEqual(len(tracker.routine(self.state, 1, send=True)['sent']), 1)
         self.assertEqual(seen['login'][1], self.mail_password)
+
+    def test_sort_commands_keep_a_remembered_sign_in(self):
+        keys = {}
+
+        def store(settings, action='read', value=''):
+            key = vault.account(settings)
+            if action == 'save':
+                keys[key] = value
+            elif action == 'clear':
+                keys.pop(key, None)
+            else:
+                return keys[key]
+
+        with mock.patch.object(vault, 'access', store), contextlib.redirect_stdout(io.StringIO()):
+            with mock.patch.object(prompts, 'read_prompt', side_effect=[''] * 7 + [self.mail_password, '']):
+                self.assertEqual(cli.main(['setup', '--mail', 'bridge', '--remember']), 0)
+            saved = dict(keys)
+            self.assertEqual(cli.main(['sort', 'on']), 0)
+            self.assertEqual(cli.main(['sort', '--folder', 'Broker mail']), 0)
+            self.assertEqual(cli.main(['sort', 'off']), 0)
+            self.assertEqual(keys, saved)
+            self.assertEqual(mailsettings.password(self.profile, 'IMAP'), self.mail_password)

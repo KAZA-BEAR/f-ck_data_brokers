@@ -14,7 +14,7 @@ from pathlib import Path
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any, cast
 
-from . import VERSION, addresses, batch, cloudmail, coverage, errors, formcheck, inbound, kinds, laws, mailsettings, outbound, pages, person, prompts, records, regions, registry, replies, roster, storage, telecom, templates, tracker
+from . import VERSION, addresses, batch, cloudmail, coverage, errors, formcheck, inbound, kinds, laws, mailsettings, mailsort, outbound, pages, person, prompts, records, regions, registry, replies, roster, storage, telecom, templates, tracker
 from .shapes import Profile, State
 
 
@@ -311,7 +311,7 @@ def do_letters(state: State, limit: int = 20, match: str | None = None, everythi
         print('\nReview the letters here, then run "send" to use SimpleLogin. Opening a draft manually bypasses your alias.\n  ' + pages.write_send_page(state))
         return
     settings = mailsettings.load()
-    if settings:
+    if settings.get('transport'):
         print('\nReview the letters here, then run "send" with your saved mail settings.\n  ' + pages.write_send_page(state))
         return
     print('\nSending costs nothing. Use the free mailbox you already have. Two ways:')
@@ -603,19 +603,78 @@ def do_chase(state: State) -> None:
 
 
 def do_inbox(state: State) -> None:
-    missing = []
+    missing: list[str] = []
+    report: dict[str, Any] = {}
     if mailsettings.load(person.need_profile(state)).get('transport') in cloudmail.PROVIDERS:
-        found = inbound.inbox(state, missing=missing, interactive=True)
+        found = inbound.inbox(state, missing=missing, interactive=True, report=report)
     else:
         inbound.imap_host(state['profile'])
-        found = inbound.inbox(state, mail_password(state['profile'], 'IMAP'), missing=missing)
+        found = inbound.inbox(state, mail_password(state['profile'], 'IMAP'), missing=missing, report=report)
     print('\n\n'.join(item['broker'] + ': ' + item['meaning'] for item in found) or 'No new replies.')
     if state.get('to_read'):
         print('\nSet aside by an earlier run, for you to read in your mailbox:\n' + '\n'.join(state.pop('to_read')))
     if missing:
         print('\n' + inbound.MISSING_FOLDERS + ', '.join(missing))
+    if report.get('filed'):
+        print('\n' + mailsort.filed_line(report['filed'], report.get('parent')))
+    for note in report.get('sort_notes') or ():
+        print(note)
     if any(item['answer'] and item['answer'].get('to', True) for item in found):
         print('\nReview your answers here, then run "send".\n  ' + pages.write_send_page(state))
+
+
+def ask_sort(settings: dict[str, Any], folder: str) -> tuple[str, str]:
+    """Ask whether filing is on, and which parent folder to use if it is being turned on."""
+    now = mailsort.config(settings)
+    print('\nBroker mail is filed by request status only if you turn this on. Right now it is ' + ('on, into "' + now['parent'] + '".' if now['enabled'] else 'off.'))
+    switch = {'y': 'on', 'n': 'off'}.get(prompts.ask('File broker mail into folders? (y/n, Enter to leave it as it is)').lower()[:1], '')
+    if switch == 'on' and not folder:
+        before = mailsort.kept(settings)['parent']
+        named = prompts.ask('Parent folder', before)
+        folder = '' if named == before else named
+    return switch, folder
+
+
+def sort_override_notes(saved: dict[str, Any]) -> None:
+    """Say when an environment variable is deciding sort for this run, and what is saved."""
+    for key, (name, value) in ({} if mailsort.env_problem() else mailsort.overrides()).items():
+        if value != saved[key]:
+            if key == 'enabled':
+                saved_as = 'on' if saved[key] else 'off'
+            else:
+                saved_as = 'the folder "' + saved[key] + '"'
+            print(name + ' decides this for now. What is saved is ' + saved_as + '.')
+
+
+def sort_report(profile: Profile, settings: dict[str, Any], switch: str, parent: str | None, now: dict[str, Any]) -> None:
+    """Say whether filing is on, and what an environment override is holding for this run."""
+    print('\nSorting broker mail is ' + ('on. The next "inbox" files accepted broker answers into "' + now['parent'] + '" by status, including mail already read.' if now['enabled']
+          else 'off. "inbox" only looks, and changes nothing in your mailbox.')
+          + ('' if switch else ' Run "sort on" or "sort off" to change it.'))
+    saved = mailsort.kept(mailsettings.load(profile))
+    if parent and not now['enabled']:
+        print('Once it is on, mail is filed into "' + saved['parent'] + '".')
+    sort_override_notes(saved)
+    if mailsort.env_problem():
+        print(mailsort.env_problem())
+    elif now['enabled']:
+        print(mailsort.oauth_note(str(settings.get('transport') or '')) or 'IMAP needs no new password, but your mail server must offer the MOVE command. Without it, mail stays where it is.')
+        print('Folders are named after the request state, such as "acknowledged" or "done".')
+
+
+def do_sort(state: State, switch: str | None = '', folder: str = '') -> None:
+    """Turn filing of broker mail on or off, and say where things stand."""
+    profile = person.need_profile(state)
+    settings = mailsettings.load(profile)
+    if switch is None:
+        switch, folder = ask_sort(settings, folder)
+    parent = folder.strip() or None
+    if switch in ('on', 'off') or parent:
+        enabled = None if switch not in ('on', 'off') else switch == 'on'
+        now = mailsort.save(profile, enabled, parent)
+    else:
+        now = mailsort.config(settings)
+    sort_report(profile, settings, switch or '', parent, now)
 
 
 def do_telecom(state: State, text: str = '', phone: str | None = None, drop: bool = False) -> None:
@@ -997,3 +1056,5 @@ def do_auto(state: State, limit: int, send: bool, read: bool) -> None:
     print('\n'.join(done['notes']), end='\n' if done['notes'] else '')
     if done.get('replies'):
         print('\n' + '\n\n'.join(item['broker'] + ': ' + item['meaning'] for item in done['replies']))
+    if done.get('filed'):
+        print('\n' + mailsort.filed_line(done['filed'], done.get('sort_parent')))

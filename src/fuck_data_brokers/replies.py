@@ -1078,6 +1078,24 @@ def one_email_only(profile: Profile, theirs: str, original: str) -> list[str]:
     return given if searched else []
 
 
+def reply_kind(state: State, ref: str, text: str, automatic: bool = False) -> str:
+    """The kind a reply would be read as, without recording it or changing the request."""
+    request = state['requests'][ref]
+    broker = state['brokers'][request['broker']]
+    theirs = without_our_words(str(text)[:READ_LIMIT], our_letters(state, request))
+    return classify(theirs, state.get('learned', ()), automatic, letter=request['body'], company=broker['name'])
+
+
+def leaves_unfiled(state: State, ref: str, kind: str) -> bool:
+    """Whether a reply read before sorting was on should be left in the inbox rather than filed, judged from the request
+    as it stands now. A refusal the tool could not answer leaves the next move (a complaint) to the person, so it stays.
+    When it is unclear, this errs toward leaving the mail where it is."""
+    if kind != 'refused':
+        return False
+    request = state.get('requests', {}).get(ref) or {}
+    return request.get('state') == 'refused' or request.get('law') in laws.ROUTE_WITH_REFUSAL
+
+
 UNREAD_FOR = 5 * 60  # seconds after your answer went out in which nobody has read it yet
 
 
@@ -1131,6 +1149,7 @@ def read_reply(state: State, ref: str | None, text: str, automatic: bool = False
         settled = 'the opt-out was successful'
     if request['law'] in laws.ROUTE_WITH_REFUSAL and kind in templates.ANSWERS and not settled:
         result['meaning'] += ' ' + laws.REGULATOR[request['law']][1]
+        result['leave'] = True  # under these laws the refusal itself starts the complaint clock, so it stays in front of you
     records.log(request, 'Reply: ' + kind + '.')
     if kind == 'bounced':
         request['bounced_to'] = broker.get('email')
@@ -1254,6 +1273,7 @@ def read_reply(state: State, ref: str | None, text: str, automatic: bool = False
             request['state'] = 'refused'
             if 'final_notice' in request['answers']:
                 result['meaning'] += ' You already sent the final notice. See "chase" for where to complain.'
+                result['leave'] = True  # nothing is sent; the next move is yours, so it stays in the inbox
             elif laws.REGULATOR[request['law']][0]:
                 subject, body = templates.final_notice(profile, broker, request['law'], request)
                 request['answers'].append('final_notice')
@@ -1263,6 +1283,7 @@ def read_reply(state: State, ref: str | None, text: str, automatic: bool = False
                 records.log(request, 'Final notice written. They have ' + str(laws.NOTICE_DAYS) + ' days.')
             else:
                 result['meaning'] += ' ' + laws.REGULATOR[request['law']][1]
+                result['leave'] = True  # no complaint route is configured here; nothing is sent and the next move is yours
         else:
             subject, body = templates.answer_letter(profile, broker, request['law'], request, kind)
             request['answers'].append(kind)
