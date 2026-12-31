@@ -4909,8 +4909,9 @@
    "name": "Adttribution Inc",
    "email": "privacy@adttribution.com",
    "rights_url": "https://www.adttribution.com/opt-out/",
-   "checked": "2026-12-08",
-   "why": "California lists an address on a misspelled domain (see \"dead\") and a privacy page that answers 404. Adttribution's opt-out page takes opt-outs by email address and gives this address for questions about opting out; its privacy policy gives it for opt-out requests by email."
+   "preferred": true,
+   "checked": "2026-12-31",
+   "why": "California listed an address on a misspelled domain (see \"dead\") until 30 December 2026, and now lists the general contact address and a privacy page that answers 404. Adttribution's opt-out page takes opt-outs by email address and gives this address for questions about opting out; its privacy policy gives it for opt-out requests by email."
   },
   "or-data-00270": {
    "name": "CARDLYTICS INC",
@@ -4943,8 +4944,9 @@
   "ca-1248": {
    "name": "InMarket Media, LLC",
    "rights_url": "https://preferences.inmarket.com/form/deletion",
-   "checked": "2026-12-04",
-   "why": "California lists a named person's mailbox (see \"dead\"). InMarket's privacy policy links this page as its \"Delete My Personal Information\" form, with a toll-free number as the other way to ask."
+   "preferred": true,
+   "checked": "2026-12-31",
+   "why": "California listed a named person's mailbox (see \"dead\") until 30 December 2026, and now lists the address InMarket's privacy policy gives for questions about it. The policy links this page as its \"Delete My Personal Information\" form, with a toll-free number as the other way to ask."
   },
   "ca-1194": {
    "name": "Hunter Web Services, Inc",

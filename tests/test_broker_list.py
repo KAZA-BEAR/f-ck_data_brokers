@@ -29,6 +29,13 @@ TEXAS = (
 )
 
 
+def as_first_listed(brokers, fixes, key, domain):
+    """The list with the address a registry gave for this company when its fix was written, taken from "dead". A registry can
+    correct its own entry any day, and the hourly list job runs these tests on what it says that hour: on 30 December 2026
+    California corrected two of them, and the job kept the whole new list back."""
+    return dict(brokers, **{key: dict(brokers[key], email=next(a for a in fixes['dead'] if a.split('@')[1] == domain))})
+
+
 class BrokerListTests(FdbCase):
     def test_registry_import_reads_real_columns_and_invents_nothing(self):
         counts = roster.import_registry(self.state, REGISTRY)
@@ -620,13 +627,12 @@ class BrokerListTests(FdbCase):
     def test_a_registry_typo_is_corrected_in_every_copy_of_the_list(self):  # issue 48
         # Each person's run reads the live California registry again, so a correction lives in more_brokers.json, never in brokers.json.
         registry.MORE_LIST = self.more
-        fixes, row = registry.corrections(), json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']['ca-1239']  # Adttribution, as California lists it
-        self.assertIn(row['email'], fixes['dead'], 'the shipped list keeps what the registry says; the fix sits beside it')
+        fixes, rows = registry.corrections(), json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
+        row = as_first_listed(rows, fixes, 'ca-1239', 'adttrbution.com')['ca-1239']  # Adttribution, as California listed it
         fixed = registry.usable({'ca-1239': row})['ca-1239']
         self.assertEqual((fixed['email'], fixed['rights_url']), (fixes['found']['ca-1239']['email'], fixes['found']['ca-1239']['rights_url']))
         # MaxMind: California and Texas give one employee's mailbox, which MaxMind asked people to stop using; Oregon gives the privacy team's.
-        bundled = registry.usable(json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers'])
-        self.assertEqual(bundled['ca-1080']['email'], json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']['or-data-00151']['email'])
+        self.assertEqual(registry.usable(as_first_listed(rows, fixes, 'ca-1080', 'maxmind.com'))['ca-1080']['email'], rows['or-data-00151']['email'])
 
     def test_without_a_connection_the_list_shipped_with_the_tool_is_used(self):
         if not registry.BUNDLED_LIST.exists():
@@ -946,16 +952,18 @@ class BrokerListTests(FdbCase):
         """Follow the company's published request methods, even if a registry lists another mailbox."""
         registry.MORE_LIST = self.more
         fixes, bundled = registry.corrections(), json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
+        for key, domain in (('ca-1026', 'epsilon.com'), ('ca-1248', 'inmarket.com'), ('ca-1427', 'lexisnexisrisk.com'), ('ca-1439', 'qualfon.com'), ('ca-1194', 'hunter.io')):
+            bundled = as_first_listed(bundled, fixes, key, domain)
+        # InMarket gave California a privacy mailbox on 30 December 2026. Its own policy still takes these requests only by form or phone.
+        self.assertEqual(registry.usable(dict(bundled, **{'ca-1248': dict(bundled['ca-1248'], email='privacy@listed.example.com')}))['ca-1248']['email'], '')
         listed = registry.usable(bundled)
         for key in ('ca-1026', 'ca-1248', 'ca-1427', 'ca-1439'):
-            self.assertIn(bundled[key]['email'], fixes['dead'], 'the shipped list keeps what the registry says; the fix sits beside it')
             self.assertEqual(listed[key]['email'], '')
             self.assertTrue(addresses.form_url(listed[key]).startswith('https://'), 'its own page is the way in')
         self.assertEqual(listed['ca-1248']['rights_url'], fixes['found']['ca-1248']['rights_url'])
         self.assertEqual(addresses.form_url(listed['ca-1427']), 'https://consumer.risk.lexisnexis.com/privacy')
         self.assertTrue(listed['ca-1165']['email'], 'the separate RELX listing still has its own address')
         self.assertTrue(listed['or-data-00470']['email'], 'Waypoint accepts email directly from the person')
-        self.assertIn(bundled['ca-1194']['email'], fixes['dead'])
         self.assertEqual(listed['ca-1194']['email'], fixes['found']['ca-1194']['email'])
 
     def test_a_reported_company_whose_domain_takes_no_mail_is_reached_through_its_form(self):
@@ -975,7 +983,7 @@ class BrokerListTests(FdbCase):
         registry.MORE_LIST = self.more
         fixes, bundled = registry.corrections(), json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers']
         for key in ('ca-1170', 'tx-20240174'):
-            self.assertIn(bundled[key]['email'], fixes['dead'], 'the shipped list keeps what the registry says; the fix sits beside it')
+            bundled = as_first_listed(bundled, fixes, key, 'whitepages.com')
         listed = registry.usable(bundled)['ca-1170']
         self.assertEqual((listed['email'], listed['rights_url']), (fixes['found']['ca-1170']['email'], fixes['found']['ca-1170']['rights_url']))
         self.assertTrue(listed['email'].startswith('privacyrequest@'))
