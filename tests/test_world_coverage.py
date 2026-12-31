@@ -410,19 +410,22 @@ class WorldBatchTests(FdbCase):
         self.run_cli('Germany', 'd', 'Example Person', 'test@example.com')
         now = storage.load()
         letters = [r for r in now['requests'].values() if r.get('via') != 'form' and now['brokers'][r['broker']]['email']]
-        for saved in ('draft', 'sent', 'other route'):
+        for saved in ('draft', 'sent', 'draft, list read before'):
             state = json.loads(json.dumps(now))
             request = state['requests'][letters[0]['ref']]
             broker = state['brokers'][request['broker']]
-            address, broker['email'] = broker['email'], 'before@example.org'  # as your copy had it before the new list
-            request['regional_target'] = 'before@example.org' if saved != 'other route' else 'elsewhere@example.org'
+            address = broker['email']
+            if saved != 'draft, list read before':  # an older version may have downloaded the new list already
+                broker['email'] = 'before@example.org'
+            request['regional_target'] = 'before@example.org'
             if saved == 'sent':
                 request.update(state='sent', sent_at=1, due_at=1)
             self.assertFalse(regions.allowed(state, request))
             roster.take(state, {request['broker']: dict(broker, email=address)})
             with self.subTest(saved=saved):
-                self.assertEqual(regions.allowed(state, request), saved != 'other route')
-                if saved == 'draft':
+                self.assertTrue(regions.allowed(state, request))
+                if saved != 'sent':
+                    self.assertIn(address, Path(request['draft']).read_text(encoding='utf-8'))
                     self.assertIn(address, [item['to'] for item in records.unsent(state) if item['ref'] == request['ref']])
                 if saved == 'sent':
                     self.assertEqual([item['ref'] for item in tracker.chase(state)['reminders']], [request['ref']])

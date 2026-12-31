@@ -698,6 +698,26 @@ class BrokerListTests(FdbCase):
                 roster.forget(self.state, roster.moved_registry(self.state, found, found))
                 tracker.prepare(self.state, 5, match='Example Libraries')
                 self.assertEqual([r['broker'] for r in self.state['requests'].values()], {'sent': ['ca-3'], 'skip': []}.get(step, ['tx-7']))
+        self.assertEqual(self.state['skip'], [])
+        # An older version that read the new list first may have drafted a letter to the other entry already.
+        shipped = {'brokers': {**json.loads(registry.BUNDLED_LIST.read_text(encoding='utf-8'))['brokers'], 'tx-7': dict(old)}}
+        for skipped in (True, False):
+            with self.subTest(skipped=skipped), mock.patch.object(registry, 'gather', return_value=(shipped, [])):
+                self.state.update(brokers={'ca-3': dict(old), 'tx-7': dict(old)}, requests={}, skip=[])
+                first, = tracker.prepare(self.state, 1, keys={'ca-3'})
+                if skipped:
+                    del self.state['requests'][first['ref']]
+                    self.state['skip'] = ['ca-3']
+                else:
+                    tracker.mark_sent(self.state, [first['ref']])
+                tracker.prepare(self.state, 1, keys={'tx-7'})
+                self.assertIn('tx-7', [r['broker'] for r in self.state['requests'].values()])
+                roster.load_brokers(self.state)
+                self.assertNotIn('tx-7', [r['broker'] for r in self.state['requests'].values()])
+                self.assertEqual(self.state['skip'], ['tx-7'] if skipped else [])
+                self.state['skip'] = []  # undone: it stays undone
+                roster.load_brokers(self.state)
+                self.assertEqual(self.state['skip'], [])
         # Back on the first registry, that entry is the one written to again, and the other one is the copy.
         self.person('california')
         self.state.update(brokers={'ca-3': dict(old)}, requests={}, skip=[])

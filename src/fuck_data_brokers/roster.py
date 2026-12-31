@@ -32,10 +32,6 @@ def take(state: State, found: dict[str, Broker]) -> dict[str, Any]:
     added = sum(1 for key in found if key not in state['brokers'])
     old_addresses = {key: broker.get('email') for key, broker in state['brokers'].items()}
     old_subjects = {key: broker.get('request_subject') for key, broker in state['brokers'].items()}
-    # A request "optout-all" made for the route its company had until now goes on at the one the list gives today, as any
-    # other request does. One saved for some other route stays where it is.
-    batch = [request for request in state['requests'].values() if request.get('batch_market') and request['broker'] in found
-             and request['broker'] in state['brokers'] and request.get('regional_target') == route(state['brokers'][request['broker']])]
     found = dict(found)  # a newer address from a reply replaces the list's below, in this copy only
     dead_ends = {(request['broker'], request.get('bounced_to')) for request in state['requests'].values()}
     fixed = state.get('fixed', {})
@@ -57,8 +53,13 @@ def take(state: State, found: dict[str, Broker]) -> dict[str, Any]:
                 state['brokers'][key].pop(field, None)
         if not broker.get('email'):
             records.clear_mail(state, lambda item, k=key: item['ref'] in state['requests'] and state['requests'][item['ref']]['broker'] == k, sent=False)
-    for request in batch:
-        request['regional_target'] = route(state['brokers'][request['broker']])
+    # A request "optout-all" made goes on at the address or form the list gives today, as any other request does.
+    # coverage.allowed still holds it back unless that is the reviewed one.
+    rerouted = set()
+    for ref, request in state['requests'].items():
+        if request.get('batch_market') and request['broker'] in found and request.get('regional_target') != route(state['brokers'][request['broker']]):
+            request['regional_target'] = route(state['brokers'][request['broker']])
+            rerouted.add(ref)
     state['lists'] = registry.shipped()  # the lists this copy was brought up to date with: see keep_current
     dead = registry.corrections().get('dead', {})
     # A company the list now reaches only through its own page gets each first letter still waiting for it as a form sheet,
@@ -83,7 +84,7 @@ def take(state: State, found: dict[str, Broker]) -> dict[str, Any]:
                            body=templates.form_text(person.need_profile(state), request['law'], request['ref'], request['broker']))
             records.log(request, 'The list now gives only their form: written as a form sheet.')
         elif broker and broker['email'] and request['state'] == 'draft' and (
-                old_addresses.get(request['broker']) != broker['email'] or old_subjects.get(request['broker']) != broker.get('request_subject')):
+                request['ref'] in rerouted or old_addresses.get(request['broker']) != broker['email'] or old_subjects.get(request['broker']) != broker.get('request_subject')):
             profile = person.for_broker(person.need_profile(state), broker)
             if request.get('via') == 'form':
                 # Only a first, unsent form can switch to a newly published address. A broker may have
@@ -138,8 +139,13 @@ def load_brokers(state: State) -> dict[str, Any]:
     taken = take(state, found)
     gone = {key: broker['same_as'] if broker['same_as'] not in excluded else ''
             for key, broker in data['brokers'].items() if broker.get('same_as') and key not in excluded}
-    gone.update(moved_registry(state, data['brokers'], found))
-    dropped += forget(state, gone)
+    moved = moved_registry(state, data['brokers'], found)
+    for key, same in moved.items():
+        asked = key in state.get('skip', ()) or any(r['broker'] == key and r['sent_at'] for r in state['requests'].values())
+        if asked and not state['brokers'][key].get('same_as'):  # an earlier refresh took the other entry for a new company
+            for ref in [ref for ref, r in state['requests'].items() if r['broker'] == same and not r['sent_at'] and r['state'] in ('draft', 'form')]:
+                del state['requests'][ref]
+    dropped += forget(state, {**gone, **moved})
     unwanted_business(state, refresh=True)  # a company the list now marks as a seller of work contacts: its unsent first letter goes, unless turned on
     unwanted_apps(state)  # when avoiding all app-* platforms, any unsent draft or form for one is discarded on refresh
     return {**taken, 'dropped': dropped, 'from': where}
@@ -182,7 +188,7 @@ def moved_registry(state: State, listed: dict[str, Broker], found: dict[str, Bro
     now = {}
     for key, broker in state['brokers'].items():
         if key.startswith(registries) and key not in listed:
-            same = next((other for other in by_name.get(registry.name_key(broker['name']), []) if registry.one_company(found[other], broker)), '')
+            same = next((other for other in by_name.get(registry.name_key(broker.get('name', '')), []) if registry.one_company(found[other], broker)), '')
             if same:
                 now[key] = same
     return now
@@ -200,7 +206,8 @@ def forget(state: State, gone: dict[str, str]) -> int:
     for key, same in sorted(gone.items()):
         if key not in state['brokers']:
             continue
-        if same and key in state.get('skip', ()):
+        skipped = same and key in state.get('skip', ()) and not state['brokers'][key].get('same_as')
+        if skipped:
             state['skip'] = sorted({*state['skip'], same})  # a company you skip stays skipped under its other entry
         for ref in [ref for ref, r in state['requests'].items() if r['broker'] == key and not r['sent_at'] and r['state'] in ('draft', 'form', 'form_blocked')]:
             del state['requests'][ref]
@@ -212,6 +219,8 @@ def forget(state: State, gone: dict[str, str]) -> int:
         else:
             del state['brokers'][key]
             dropped += 1
+            if skipped:
+                state['skip'].remove(key)  # nothing is left under it, and "skip --undo" goes by the names in your copy
     return dropped
 
 
