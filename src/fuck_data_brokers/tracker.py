@@ -256,7 +256,7 @@ def send_all(state: State, limit: int = 20, password: str | None = None, interac
     refuses for another reason stays queued, behind the others, and is named in the result with the server's words."""
     profile = person.need_profile(state)
     items, done = send_queue(state, limit, first_letters=first_letters, first_refs=first_refs, scheduled=scheduled), []
-    not_taken = []
+    not_taken, bounced_refs = [], set()
     items = [dict(i, sender=person.for_broker(profile, state['brokers'][state['requests'][i['ref']]['broker']])['email']) for i in items]
 
     def accepted(item, bounced=False, refused=''):
@@ -272,6 +272,7 @@ def send_all(state: State, limit: int = 20, password: str | None = None, interac
             raise errors.Oops('The mail server rejected the SimpleLogin reverse alias. The broker address and queued letter are unchanged.')
         if bounced:  # as a bounce reply: their form if they have one, otherwise the address is dead
             records.clear_mail(state, lambda m: m['ref'] == item['ref'], sent=False)
+            bounced_refs.add(item['ref'])
             request['bounced_to'] = item['to']
             request.update(state='form', via='form', body=templates.form_text(profile, request['law'], item['ref'], request['broker'])) if addresses.form_url(state['brokers'][request['broker']]) else request.update(state='bounced')
             records.log(request, 'Bounced: ' + item['to'] + ' does not exist.')
@@ -293,12 +294,13 @@ def send_all(state: State, limit: int = 20, password: str | None = None, interac
     try:
         if not items:
             return done
+        queued = (item for item in items if item['ref'] not in bounced_refs)
         if state.get('simplelogin'):
-            items = (simplelogin.route(state, item) for item in items)
+            queued = (simplelogin.route(state, item) for item in queued)
         if settings.get('transport') in cloudmail.PROVIDERS:
-            outbound.api_send(cloudmail.connect(settings, interactive), profile, items, accepted)
+            outbound.api_send(cloudmail.connect(settings, interactive), profile, queued, accepted)
         else:
-            outbound.smtp_send(profile, items, password, accepted)
+            outbound.smtp_send(profile, queued, password, accepted)
     except errors.Oops as problem:
         if done:
             raise errors.Oops(str(len(done)) + ' recorded before stopping. ' + str(problem)) from None
