@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 import unittest
 from pathlib import Path
@@ -404,6 +405,41 @@ class WorldBatchTests(FdbCase):
                 self.assertFalse(regions.allowed(state, state['requests'][sent]))
                 self.assertEqual(state['requests'][sent]['law'], law, 'and it keeps the law it was sent under')
                 self.assertFalse(tracker.chase(state)['reminders'])
+
+    def test_a_batch_request_follows_the_address_a_new_list_gives(self):
+        self.run_cli('Germany', 'd', 'Example Person', 'test@example.com')
+        now = storage.load()
+        letters = [r for r in now['requests'].values() if r.get('via') != 'form' and now['brokers'][r['broker']]['email']]
+        for saved in ('draft', 'sent', 'other route'):
+            state = json.loads(json.dumps(now))
+            request = state['requests'][letters[0]['ref']]
+            broker = state['brokers'][request['broker']]
+            address, broker['email'] = broker['email'], 'before@example.org'  # as your copy had it before the new list
+            request['regional_target'] = 'before@example.org' if saved != 'other route' else 'elsewhere@example.org'
+            if saved == 'sent':
+                request.update(state='sent', sent_at=1, due_at=1)
+            self.assertFalse(regions.allowed(state, request))
+            roster.take(state, {request['broker']: dict(broker, email=address)})
+            with self.subTest(saved=saved):
+                self.assertEqual(regions.allowed(state, request), saved != 'other route')
+                if saved == 'draft':
+                    self.assertIn(address, [item['to'] for item in records.unsent(state) if item['ref'] == request['ref']])
+                if saved == 'sent':
+                    self.assertEqual([item['ref'] for item in tracker.chase(state)['reminders']], [request['ref']])
+
+    def test_a_batch_form_becomes_a_letter_when_the_company_now_takes_email(self):
+        self.run_cli('Germany', 'd', 'Example Person', 'test@example.com')
+        state = storage.load()
+        key = 'more-acxiom-deutschland'
+        request = next(r for r in state['requests'].values() if r['broker'] == key)
+        entry = dict(state['brokers'][key])
+        state['brokers'][key]['email'] = ''
+        request.update(via='form', regional_target=roster.route(state['brokers'][key]))
+        request.pop('draft', None)
+        roster.take(state, {key: entry})
+        self.assertTrue(regions.allowed(state, request))
+        self.assertNotIn('via', request)
+        self.assertEqual([item['to'] for item in records.unsent(state) if item['ref'] == request['ref']], [entry['email']])
 
     def test_set_profile_preserves_batch_market_when_place_is_unchanged(self):
         self.run_cli('Italy', 'd', 'Example Person', 'test@example.com')

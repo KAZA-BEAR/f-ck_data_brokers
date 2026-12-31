@@ -683,6 +683,33 @@ class BrokerListTests(FdbCase):
         self.assertEqual(self.state['brokers']['tx-3']['same_as'], 'ca-5', 'a letter that went out keeps its broker, for the replies')
         self.assertEqual(tracker.prepare(self.state, 10), [], 'Beta was asked through its other copy; nobody gets a second letter')
 
+    def test_a_company_that_leaves_one_registry_and_stays_on_another_is_not_asked_twice(self):
+        old = {'name': 'Example Libraries, LLC', 'email': 'privacy@libraries.example.com', 'website': 'www.libraries.example.com', 'rights_url': ''}
+        found = {'tx-7': dict(old), 'ca-9': dict(old, name='Example Libraries GmbH', website='', email='privacy@elsewhere.example.org')}
+        for step in ('draft', 'sent', 'skip', 'nothing'):
+            with self.subTest(step=step):
+                self.person('california')
+                self.state.update(brokers={'ca-3': dict(old)}, requests={}, skip=['ca-3'] if step == 'skip' else [])
+                if step in ('draft', 'sent'):
+                    first, = tracker.prepare(self.state, 5, match='Example Libraries')
+                    if step == 'sent':
+                        tracker.mark_sent(self.state, [first['ref']])
+                roster.take(self.state, {'tx-7': dict(old)})
+                roster.forget(self.state, roster.moved_registry(self.state, found, found))
+                tracker.prepare(self.state, 5, match='Example Libraries')
+                self.assertEqual([r['broker'] for r in self.state['requests'].values()], {'sent': ['ca-3'], 'skip': []}.get(step, ['tx-7']))
+        # Back on the first registry, that entry is the one written to again, and the other one is the copy.
+        self.person('california')
+        self.state.update(brokers={'ca-3': dict(old)}, requests={}, skip=[])
+        first, = tracker.prepare(self.state, 5, match='Example Libraries')
+        tracker.mark_sent(self.state, [first['ref']])
+        for listed, gone in ((['tx-7'], None), (['ca-3'], {'tx-7': 'ca-3'})):
+            roster.take(self.state, {key: dict(old) for key in listed})
+            roster.forget(self.state, gone or roster.moved_registry(self.state, found, found))
+            self.assertEqual(tracker.prepare(self.state, 5, match='Example Libraries'), [])
+        self.assertNotIn('same_as', self.state['brokers']['ca-3'])
+        self.assertEqual(roster.moved_registry({'brokers': {'ca-3': old, 'me-1': old, 'more-x': old}}, {}, {'ca-9': found['ca-9']}), {}, 'another company by that name is not it')
+
     def test_a_merged_copy_kept_for_replies_is_never_written_to_again(self):
         self.person('california')
         self.state['brokers'] = {
