@@ -452,7 +452,7 @@ Pick where you live in setup. The tool uses that choice to select local brokers 
 
 **In Sweden?** Choose Sweden for the EU broker list and the English GDPR letter. IMY explains how to file a complaint [in English](https://www.imy.se/en/individuals/forms-and-e-services/report-incorrect-processing-of-your-personal-data/) and [in Swedish](https://www.imy.se/privatperson/utfora-arenden/lamna-ett-klagomal/). For direct mail and sales calls, `more` links to SPAR reklamspärr, NIX-Telefon and NIX adresserat.
 
-**In France?** Choose France for the EU broker list and the English GDPR letter. The CNIL takes complaints in French only and explains [how to file one](https://www.cnil.fr/fr/adresser-une-plainte).
+**In France?** Choose France for the EU broker list and the English GDPR letter. The CNIL takes complaints in French only and explains [how to file one](https://www.cnil.fr/fr/adresser-une-plainte). For directories, advertising mail and sales calls, `more` links to the phone operators' opposition lists and the Liste Robinson, and explains the consent rule for sales calls in force since 11 August 2026.
 
 **In Switzerland?** Choose Switzerland for the Swiss broker list and the FADP letter (or add German FADP first letters with `setup --language de`). For addressed advertising mail and phone directory listings, `more` links to the [SDV Robinsonliste](https://sdv-konsumenteninfo.ch/robinsonliste) and the FDPIC's guide on directory star entries.
 

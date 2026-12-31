@@ -293,7 +293,19 @@ MORE = [(('california',), DROP_TIP),  # more than brokers: each step is free, an
         (('sweden',), 'NIX adresserat, run by the trade body SWEDMA, stops addressed advertising mail from companies you are not a customer of. '
                       'Registering with BankID is free; the paper form costs the postage. It can take up to 3 months to work fully. '
                       'It does not cover unaddressed mail, surveys, political mail or public information. '
-                      'https://www.swedma.se/reklamsparr-nix-direktmarknadsforing/nix-adresserat-sparregistret-for-att-stoppa-adresserad-direktreklam/')]
+                      'https://www.swedma.se/reklamsparr-nix-direktmarknadsforing/nix-adresserat-sparregistret-for-att-stoppa-adresserad-direktreklam/'),
+        (('france',), 'Your phone operator keeps these lists free of charge. Ask for the Liste rouge if you do not want your landline name, address and number in paper or online directories or given out by directory enquiry services. '
+                      'Ask for the Liste Anti-Prospection if you do not want the directory details of your landline or mobile used to solicit you. '
+                      'Ask for the Liste Anti Annuaire Inversé if you do not want anyone to find your name or address from your landline or mobile number. '
+                      'https://www.cnil.fr/fr/les-listes-dopposition'),
+        (('france',), 'The free Liste Robinson, run by the e-commerce and distance selling federation FEVAD, is for when you do not want mail-order companies, press organisations and associations to send you advertising mail. '
+                      'Sign up with the form on fevad.com. The CNIL lists it with the other opposition lists at https://www.cnil.fr/fr/les-listes-dopposition'),
+        (('france',), 'Since 11 August 2026 you no longer need to register on Bloctel to be protected from sales calls: a business may in principle not call you for marketing unless you consented before the call. '
+                      'Without consent it may still call in two main cases: about a contract you hold with it, or to offer newspapers, periodicals or magazines. '
+                      'A consent lasts at most 1 year. You can withdraw it at any time, even orally during the call, and ask the business for proof of it free of charge. '
+                      'If marketing calls go on without your consent or after you withdrew it, report them on Signal Conso. '
+                      'Report spam SMS, and spam calls (usually meant to make you ring back a premium-rate or foreign number), to 33 700. '
+                      'https://www.service-public.gouv.fr/particuliers/vosdroits/F33267')]
 
 
 def more(state: State) -> list[str]:

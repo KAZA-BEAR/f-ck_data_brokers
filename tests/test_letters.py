@@ -518,6 +518,30 @@ class LetterTests(FdbCase):
             self.assertEqual(other['law'], law)
             self.assertNotIn(laws.REGULATOR[law][1], replies.read_reply(self.state, other['ref'], 'Your request has been denied.')['meaning'], place)
 
+    def test_france_steps_name_the_operator_lists_robinson_and_the_consent_rule_for_sales_calls(self):
+        self.sent_request('france')
+        steps = person.more(self.state)
+        lists, = [step for step in steps if 'Liste rouge' in step]
+        for words in ('phone operator', 'free of charge', 'Liste Anti-Prospection', 'Liste Anti Annuaire Inversé', 'landline or mobile'):
+            self.assertIn(words, lists)
+        robinson, = [step for step in steps if 'Liste Robinson' in step]
+        for words in ('free', 'FEVAD', 'advertising mail', 'fevad.com'):
+            self.assertIn(words, robinson)
+        consent, = [step for step in steps if 'Bloctel' in step]
+        for words in ('11 August 2026', 'consented before the call', 'two main cases', 'contract', '1 year', 'withdraw', 'proof',
+                      'after you withdrew it', 'Signal Conso', '33 700'):
+            self.assertIn(words, consent)
+        self.assertEqual([word for step in steps for word in step.split() if word.startswith('https://')],
+                         ['https://www.cnil.fr/fr/les-listes-dopposition', 'https://www.cnil.fr/fr/les-listes-dopposition',
+                          'https://www.service-public.gouv.fr/particuliers/vosdroits/F33267'])
+        self.assertFalse([step for step in steps if '@' in step], 'no email address: the leak check flags a real one')
+        for other in ('Postfilter', 'Robinsonliste', 'Lista Robinson', 'NIX'):
+            self.assertNotIn(other, ' '.join(steps))
+        elsewhere = {'profile': None, 'brokers': {}, 'requests': {}}
+        for place in ('eu', 'austria', 'spain', 'sweden', 'netherlands'):
+            person.set_profile(elsewhere, 'Avery Exampleton', 'avery@example.com', '', '', '', place)
+            self.assertFalse([step for step in person.more(elsewhere) if 'Bloctel' in step or 'Liste rouge' in step], place)
+
     def test_western_balkans_ukraine_and_moldova_requests(self):
         cases = [
             ('albania', 'Article 19(2)', 'Article 15(2)', 'idp.al'),
