@@ -151,6 +151,27 @@ SWISS_GERMAN_CLOSING = (
 )
 
 
+def german_reply_only(profile: Profile) -> str:
+    return ('Ich verwende ' + profile['email'] + ' ausschließlich für Datenschutzanfragen. Bitte nutzen Sie diese Adresse nur für Ihre Antwort '
+            'und verknüpfen Sie sie nicht mit anderen Daten über mich.')
+
+
+def swiss_german_reply_only(profile: Profile) -> str:
+    return german_reply_only(profile).replace('ß', 'ss')
+
+
+def reply_only_notes(profile: Profile) -> list[str]:
+    """What a letter says about the address it comes from, in every language one is written in. SimpleLogin puts the alias there."""
+    return [person.reply_only_note(profile), german_reply_only(profile), swiss_german_reply_only(profile)]
+
+
+def addresses_given(body: str) -> set[str]:
+    """The email addresses a sent letter named to be looked up, in lower case, from the lines a letter lists them on."""
+    lines = [line.strip().partition(': ') for line in body.splitlines()]
+    return {address.strip().lower() for label, _, value in lines for address in value.split(',')
+            if label in ('Email address', 'Other email address', '- E-Mail-Adresse', '- Weitere E-Mail-Adresse(n)') and address.strip()}
+
+
 def swiss_german_letter(profile: Profile, ref: str) -> tuple[str, str]:
     emails = person.lookup_emails(profile)
     found_by = ['- Name: ' + profile['name'], '- E-Mail-Adresse: ' + emails[0]]
@@ -160,8 +181,7 @@ def swiss_german_letter(profile: Profile, ref: str) -> tuple[str, str]:
         found_by.append('- Wohnort: ' + where(profile))
     own_domain = ['Die Domain ' + profile['own_domain'] + ' wird ausschliesslich von mir genutzt. Mein Begehren umfasst daher auch alle Daten zu allen weiteren E-Mail-Adressen, '
                   'die auf @' + profile['own_domain'] + ' enden, einschliesslich Varianten wie name+zusatz@' + profile['own_domain'] + '.'] if profile.get('own_domain') else []
-    reply_only = ['Ich verwende ' + profile['email'] + ' ausschliesslich für Datenschutzanfragen. Bitte nutzen Sie diese Adresse nur für Ihre Antwort '
-                  'und verknüpfen Sie sie nicht mit anderen Daten über mich.'] if profile.get('reply_only') else []
+    reply_only = [swiss_german_reply_only(profile)] if profile.get('reply_only') else []
     return SWISS_GERMAN_SUBJECT + ref + ']', '\n\n'.join([*SWISS_GERMAN_REQUEST, '\n'.join(found_by), *own_domain, *reply_only, *SWISS_GERMAN_CLOSING, profile['name'], 'Referenz: ' + ref])
 
 
@@ -174,8 +194,7 @@ def german_letter(profile: Profile, ref: str) -> tuple[str, str]:
         found_by.append('- Wohnort: ' + where(profile))
     own_domain = ['Die Domain ' + profile['own_domain'] + ' wird ausschließlich von mir genutzt. Mein Antrag umfasst daher auch alle Daten zu allen weiteren E-Mail-Adressen, '
                   'die auf @' + profile['own_domain'] + ' enden, einschließlich Varianten wie name+zusatz@' + profile['own_domain'] + '.'] if profile.get('own_domain') else []
-    reply_only = ['Ich verwende ' + profile['email'] + ' ausschließlich für Datenschutzanfragen. Bitte nutzen Sie diese Adresse nur für Ihre Antwort '
-                  'und verknüpfen Sie sie nicht mit anderen Daten über mich.'] if profile.get('reply_only') else []
+    reply_only = [german_reply_only(profile)] if profile.get('reply_only') else []
     return GERMAN_SUBJECT + ref + ']', '\n\n'.join([*GERMAN_REQUEST, '\n'.join(found_by), *own_domain, *reply_only, *GERMAN_CLOSING, profile['name'], 'Referenz: ' + ref])
 
 

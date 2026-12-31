@@ -1039,8 +1039,7 @@ def left_out(profile: Profile, theirs: str, original: str) -> list[str]:
     A reply naming none of them, or saying it covers every address given, leaves none out."""
     given, theirs = person.lookup_emails(profile), re.sub(QUOTED_SENDER + '|' + SENT_TO, ' ', ' '.join(str(theirs).split()), flags=re.I)
     # Only names still on the profile and already in the sent letter may go back out.
-    listed = {line.split(': ', 1)[1].lower() for line in original.splitlines()
-              if line.strip().startswith(('Email address: ', 'Other email address: '))}
+    listed = templates.addresses_given(original)
     given = [a for a in given if a.lower() in listed]
     named = [a for a in given if names_address(theirs, a)]
     if len(given) < 2 or not named or len(named) == len(given) or re.search(ALL_ADDRESSES, str(theirs), re.I):
@@ -1063,8 +1062,7 @@ LOOKED_FURTHER = (r'\bnames?\b|\bidentifiers?\b|\b(?:details|information|data) (
 def one_email_only(profile: Profile, theirs: str, original: str) -> list[str]:
     """The addresses to ask about again when "nothing held" rests on a search by one email address and the letter gave
     others. Empty when they looked further, or when the only address they were given is the one they searched."""
-    listed = {line.split(': ', 1)[1].lower() for line in original.splitlines()
-              if line.strip().startswith(('Email address: ', 'Other email address: '))}
+    listed = templates.addresses_given(original)
     given = [a for a in person.lookup_emails(profile) if a.lower() in listed]
     if not given or (len(given) < 2 and not profile.get('reply_only')):
         return []
