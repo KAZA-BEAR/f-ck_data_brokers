@@ -338,13 +338,7 @@ def mcp_serve() -> None:
     # MCP stdio messages are UTF-8. Reading raw bytes avoids the legacy Windows code page
     # (such as cp1252) on piped stdin when Python UTF-8 mode is off.
     raw = getattr(sys.stdin, 'buffer', None)
-    if isinstance(raw, (io.BufferedIOBase, io.RawIOBase)):
-        for chunk in raw:
-            answer = mcp_bytes(chunk)
-            if answer is not None:
-                print(json.dumps(answer), flush=True)
-        return
-    for line in filter(None, map(str.strip, sys.stdin)):
-        answer = mcp_line(line)
+    answers = map(mcp_bytes, raw) if isinstance(raw, (io.BufferedIOBase, io.RawIOBase)) else map(mcp_line, filter(None, map(str.strip, sys.stdin)))
+    for answer in answers:
         if answer is not None:
             print(json.dumps(answer), flush=True)
