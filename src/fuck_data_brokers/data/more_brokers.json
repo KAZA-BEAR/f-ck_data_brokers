@@ -944,7 +944,8 @@
    "only": [
     "switzerland"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-02",
+   "language": "de"
   },
   {
    "name": "KünzlerBachmann Directmarketing AG",
@@ -954,7 +955,8 @@
    "only": [
     "switzerland"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-02",
+   "language": "de"
   },
   {
    "name": "SAZ Services AG",
@@ -978,7 +980,8 @@
    "only": [
     "switzerland"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-02",
+   "language": "de"
   },
   {
    "name": "Swisscom Directories AG (localsearch)",
@@ -989,7 +992,8 @@
    "only": [
     "switzerland"
    ],
-   "checked": "2026-12-02"
+   "checked": "2026-12-02",
+   "language": "de"
   },
   {
    "name": "BatchData (Entree, LLC)",
@@ -2342,7 +2346,8 @@
    "only": [
     "switzerland"
    ],
-   "checked": "2026-12-08"
+   "checked": "2026-12-08",
+   "language": "de"
   },
   {
    "name": "ONELINE AG (Win4Win)",
@@ -2352,7 +2357,8 @@
    "only": [
     "switzerland"
    ],
-   "checked": "2026-12-08"
+   "checked": "2026-12-08",
+   "language": "de"
   },
   {
    "name": "Foryou S.r.l.",
@@ -3227,7 +3233,8 @@
    "only": [
     "switzerland"
    ],
-   "checked": "2026-12-29"
+   "checked": "2026-12-29",
+   "language": "de"
   },
   {
    "name": "cohaga AG",
@@ -3239,7 +3246,8 @@
     "switzerland"
    ],
    "business": true,
-   "checked": "2026-12-29"
+   "checked": "2026-12-29",
+   "language": "de"
   },
   {
    "name": "Address-Base GmbH & Co. KG",

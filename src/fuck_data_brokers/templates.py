@@ -133,7 +133,36 @@ GERMAN_CLOSING = (
     'Bitte teilen Sie mir gemäß Art. 12 Abs. 3 DSGVO unverzüglich, spätestens „innerhalb eines Monats nach Eingang des Antrags“, mit, welche Maßnahmen Sie wann ergriffen haben. Sollten Sie eine zulässige Fristverlängerung benötigen, informieren Sie mich bitte innerhalb desselben Monats über die Gründe. Falls Sie meinem Antrag ganz oder teilweise nicht nachkommen, nennen Sie mir bitte die Gründe und die Möglichkeit, Beschwerde bei einer Aufsichtsbehörde einzulegen oder einen gerichtlichen Rechtsbehelf einzulegen (Art. 12 Abs. 4 DSGVO). Falls Sie keine Daten über mich gespeichert haben, genügt eine kurze Bestätigung.',
     'Mit freundlichen Grüßen',
 )
-GERMAN_LAWS = laws.EU_LETTER  # the EU letter word for word, so its reviewed German text
+GERMAN_LAWS = (*laws.EU_LETTER, 'fadp')  # EU GDPR (word for word) and Swiss FADP (its own German text)
+
+# Swiss FADP (SR 235.1) first letter in German. docs/swiss-german-letter-review.md has it too, and a test compares them.
+SWISS_GERMAN_SUBJECT = 'Widerspruch, Löschungs- und Auskunftsbegehren nach dem Schweizer Datenschutzgesetz (Art. 25, 30 und 32 DSG): ['
+SWISS_GERMAN_REQUEST = (
+    'Sehr geehrte Damen und Herren,',
+    'hiermit mache ich als betroffene Person meine Rechte nach dem Schweizer Bundesgesetz über den Datenschutz (DSG, SR 235.1) geltend. Das Gesetz gilt gemäss Art. 3 Abs. 1 DSG für Sachverhalte, die sich in der Schweiz auswirken, auch wenn sie im Ausland veranlasst werden.',
+    'Ich widerspreche hiermit ausdrücklich jeder weiteren Bearbeitung meiner Personendaten, einschliesslich deren Verwendung zu Werbezwecken und deren Bekanntgabe an Dritte. Wer Personendaten „entgegen der ausdrücklichen Willenserklärung der betroffenen Person“ bearbeitet, begeht nach Art. 30 Abs. 2 lit. b DSG eine Persönlichkeitsverletzung.',
+    'Gestützt auf Art. 32 Abs. 2 DSG verlange ich, dass Sie jede weitere Bearbeitung meiner Personendaten unterlassen, deren Bekanntgabe an Dritte einstellen und alle Personendaten, die Sie über mich bearbeiten, löschen oder vernichten. Mein Begehren umfasst alle Einträge, die mich betreffen. Bitte achten Sie darauf, keine Daten namensgleicher Personen zu löschen oder zu verändern. Soweit Sie für eine dauerhafte Werbesperre Angaben über mich aufbewahren müssen, beschränken Sie diese bitte auf das unbedingt Notwendige und verwenden Sie sie ausschliesslich für diesen Zweck. Bitte teilen Sie die Löschung oder Vernichtung sowie das Verbot der Bearbeitung und der Bekanntgabe gemäss Art. 32 Abs. 4 DSG den Dritten mit, denen Sie meine Personendaten bekanntgegeben haben.',
+    'Gestützt auf Art. 25 DSG verlange ich zudem Auskunft darüber, welche Personendaten Sie über mich bearbeiten, woher diese stammen (Art. 25 Abs. 2 lit. e DSG) und welchen Empfängerinnen und Empfängern oder Kategorien von Empfängerinnen und Empfängern sie bekanntgegeben wurden (Art. 25 Abs. 2 lit. g DSG). Die Auskunft ist nach Art. 25 Abs. 6 DSG kostenlos und wird nach Art. 25 Abs. 7 DSG „in der Regel innerhalb von 30 Tagen“ erteilt.',
+    'Damit Sie meine Daten finden, nenne ich Ihnen folgende Angaben. Bitte verwenden Sie diese ausschliesslich zur Bearbeitung meines Begehrens.',
+)
+SWISS_GERMAN_CLOSING = (
+    'Bitte bestätigen Sie mir in der Regel innerhalb von 30 Tagen, welche Massnahmen Sie wann ergriffen haben, oder nennen Sie mir die konkreten Gründe, falls Sie einem Teil meines Begehrens nicht nachkommen. Falls Sie keine Personendaten über mich bearbeiten, genügt eine kurze Bestätigung.',
+    'Freundliche Grüsse',
+)
+
+
+def swiss_german_letter(profile: Profile, ref: str) -> tuple[str, str]:
+    emails = person.lookup_emails(profile)
+    found_by = ['- Name: ' + profile['name'], '- E-Mail-Adresse: ' + emails[0]]
+    if emails[1:]:
+        found_by.append('- Weitere E-Mail-Adresse(n): ' + ', '.join(emails[1:]))
+    if where(profile):
+        found_by.append('- Wohnort: ' + where(profile))
+    own_domain = ['Die Domain ' + profile['own_domain'] + ' wird ausschliesslich von mir genutzt. Mein Begehren umfasst daher auch alle Daten zu allen weiteren E-Mail-Adressen, '
+                  'die auf @' + profile['own_domain'] + ' enden, einschliesslich Varianten wie name+zusatz@' + profile['own_domain'] + '.'] if profile.get('own_domain') else []
+    reply_only = ['Ich verwende ' + profile['email'] + ' ausschliesslich für Datenschutzanfragen. Bitte nutzen Sie diese Adresse nur für Ihre Antwort '
+                  'und verknüpfen Sie sie nicht mit anderen Daten über mich.'] if profile.get('reply_only') else []
+    return SWISS_GERMAN_SUBJECT + ref + ']', '\n\n'.join([*SWISS_GERMAN_REQUEST, '\n'.join(found_by), *own_domain, *reply_only, *SWISS_GERMAN_CLOSING, profile['name'], 'Referenz: ' + ref])
 
 
 def german_letter(profile: Profile, ref: str) -> tuple[str, str]:
@@ -162,7 +191,7 @@ def first_letter(profile: Profile, broker: Broker, law: str, ref: str, everythin
         title, _ = optouts.template(regions.PLACES[profile['place']], kind=kind)
         return title + ' / Privacy Request [' + ref + ']', regional_body(profile, law, ref, broker)
     if everything is None and law in GERMAN_LAWS and profile.get('language') == broker.get('language') == 'de':
-        subject, body = german_letter(profile, ref)
+        subject, body = swiss_german_letter(profile, ref) if law == 'fadp' else german_letter(profile, ref)
         # A subject the company asks for on its own pages is used whatever the language of the letter (issue 24).
         return (broker['request_subject'] + ' [' + ref + ']' if broker.get('request_subject') else subject), body
     subject = (broker.get('request_subject') or laws.LAW_NAME[law] + ' from ' + profile['name']) + ' [' + ref + ']'

@@ -5238,6 +5238,7 @@
   },
   "more-az-direct-ag": {
    "email": "datenschutz@az-direct.ch",
+   "language": "de",
    "name": "AZ Direct AG",
    "only": [
     "switzerland"
@@ -5610,6 +5611,7 @@
   "more-cohaga-ag": {
    "business": true,
    "email": "info@cohaga.ch",
+   "language": "de",
    "name": "cohaga AG",
    "only": [
     "switzerland"
@@ -6463,6 +6465,7 @@
   },
   "more-hofstetter-partners-direct-ag": {
    "email": "info@hofstetter-partners.ch",
+   "language": "de",
    "name": "Hofstetter Partners Direct AG",
    "only": [
     "switzerland"
@@ -6661,6 +6664,7 @@
   },
   "more-k-nzlerbachmann-directmarketing-ag": {
    "email": "datenschutz@kbdirect.ch",
+   "language": "de",
    "name": "KünzlerBachmann Directmarketing AG",
    "only": [
     "switzerland"
@@ -6769,6 +6773,7 @@
   },
   "more-legendmarketing": {
    "email": "datenschutz@legendmarketing.ch",
+   "language": "de",
    "name": "Legendmarketing GmbH",
    "only": [
     "switzerland"
@@ -6940,6 +6945,7 @@
   },
   "more-moneyhouse-neue-z-rcher-zeitung-ag": {
    "email": "contact@moneyhouse.ch",
+   "language": "de",
    "name": "Moneyhouse (Neue Zürcher Zeitung AG)",
    "only": [
     "switzerland"
@@ -7114,6 +7120,7 @@
   },
   "more-oneline-ag-win4win": {
    "email": "management@win4win.ch",
+   "language": "de",
    "name": "ONELINE AG (Win4Win)",
    "only": [
     "switzerland"
@@ -7777,6 +7784,7 @@
   },
   "more-swisscom-directories-ag-localsearch": {
    "email": "dataprivacy@localsearch.ch",
+   "language": "de",
    "name": "Swisscom Directories AG (localsearch)",
    "only": [
     "switzerland"
