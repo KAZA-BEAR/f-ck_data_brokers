@@ -43,6 +43,7 @@ The review includes **933 distinct service records** across all locations, inclu
 | European Union, Norway, Iceland or Liechtenstein (without further detail) | 0 | 0 | 0 |
 | Spain | 20 | 3 | 0 |
 | Austria | 8 | 0 | 0 |
+| Germany | 18 | 4 | 0 |
 | Netherlands | 4 | 1 | 0 |
 | Sweden | 8 | 5 | 0 |
 | France | 26 | 4 | 0 |
