@@ -154,6 +154,10 @@ class LetterTests(FdbCase):
             self.assertIn(words, swiss['body'])
         self.assertNotIn('General Data Protection Regulation', swiss['body'], 'Swiss law is the FADP, not the GDPR')
         self.assertIn('edoeb.admin.ch/en/report-form-data-subjects', laws.REGULATOR['fadp'][1])
+        swiss_steps = ' '.join(person.more(self.state))
+        for words in ('SDV Robinsonliste', 'https://sdv-konsumenteninfo.ch/robinsonliste', '2 to 3 months', 'postcard', 'star entry', 'https://www.edoeb.admin.ch/de/werbung-marketing'):
+            self.assertIn(words, swiss_steps)
+        self.assertNotIn('wko.at/robinsonliste', swiss_steps)
         mexico = self.sent_request('mexico')
         for words in ('Article 24', 'Article 7', 'twenty business days', 'fifteen business days', 'Article 34', 'Article 28'):
             self.assertIn(words, mexico['body'])

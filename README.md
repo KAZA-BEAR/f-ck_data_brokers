@@ -451,7 +451,9 @@ Pick where you live in setup. The tool uses that choice to select local brokers 
 
 **In France?** Choose France for the EU broker list and the English GDPR letter. The CNIL takes complaints in French only and explains [how to file one](https://www.cnil.fr/fr/adresser-une-plainte).
 
-**Letters in German.** If you live in the EEA or Austria, run `python fuck_data_brokers.py setup --language de`. First letters to brokers marked as German-speaking then use the [reviewed German text](docs/german-letter-review.md), and unsent ones are written again. Every other broker still gets English, and so do reminders, answers and forms for now. Most replies in German come back as `unclear`, so read those yourself. `setup --language en` switches back.
+**In Switzerland?** Choose Switzerland for the Swiss broker list and the FADP letter (or add German FADP first letters with `setup --language de`). For addressed advertising mail and phone directory listings, `more` links to the [SDV Robinsonliste](https://sdv-konsumenteninfo.ch/robinsonliste) and the FDPIC's guide on directory star entries.
+
+**Letters in German.** If you live in the EEA, Austria, the Netherlands, Sweden, France or Switzerland, run `python fuck_data_brokers.py setup --language de`. First letters to brokers marked as German-speaking then use the [reviewed German GDPR text](docs/german-letter-review.md) (or the [Swiss FADP text](docs/swiss-german-letter-review.md) for Switzerland), and unsent ones are written again. Every other broker still gets English, and so do reminders, answers and forms for now. Most replies in German come back as `unclear`, so read those yourself. `setup --language en` switches back.
 
 **In Türkiye?** Choose Türkiye in setup. The letter asks the broker to erase or destroy your data under Articles 7 and 11 of [Law No. 6698 (KVKK)](https://www.kvkk.gov.tr/Icerik/6649/Personal-Data-Protection-Law). It also asks whether the broker processes your data and which third parties received it. The request is in Turkish and English.
 

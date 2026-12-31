@@ -150,7 +150,7 @@ def do_setup(state: State, mail: str | None = None, remember: bool = False) -> N
 def do_language(state: State, language: str) -> None:
     profile = person.need_profile(state)
     if language == 'de' and person.law_of(state) not in templates.GERMAN_LAWS:
-        raise errors.Oops('The German letter is only for people who chose the European Union, Austria, the Netherlands, Sweden or France in setup. Letters for the place you chose stay as they are.')
+        raise errors.Oops('The German letter is only for people who chose the European Union, Austria, the Netherlands, Sweden, France or Switzerland in setup. Letters for the place you chose stay as they are.')
     profile.pop('language', None)
     if language == 'de':
         profile['language'] = language

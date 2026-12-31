@@ -259,6 +259,12 @@ MORE = [(('california',), DROP_TIP),  # more than brokers: each step is free, an
         (('austria',), 'The free WKO Robinsonliste covers personally addressed advertising mail from address publishers and direct marketing companies based in Austria. '
                        'WKO shares the contact details you register with those firms so they can suppress your address. '
                        'It does not cover unaddressed leaflets, email or companies based abroad. Register yourself at https://www.wko.at/robinsonliste'),
+        (('switzerland',), 'The free SDV Robinsonliste covers addressed advertising mail for individuals living in Switzerland (and Liechtenstein). '
+                           'Checking the list is binding on members of the Swiss Dialogmarketing Verband (SDV); each person registers separately, '
+                           'entries are confirmed by postcard and take about 2 to 3 months to take effect. '
+                           'Register online or by post at https://sdv-konsumenteninfo.ch/robinsonliste'),
+        (('switzerland',), 'To block advertising use of your published phone number and address, ask Swisscom Directories AG (local.ch) to add a star entry (*) to your directory listing. '
+                           'The FDPIC explains both the star entry and the SDV Robinsonliste at https://www.edoeb.admin.ch/de/werbung-marketing'),
         (('netherlands',), 'The free Postfilter register covers unsolicited addressed advertising mail. '
                            'Postfilter shares the address you register, and your name if you add it, with participating companies and organisations so they can remove you from their mailing files. '
                            'It does not cover unaddressed leaflets. A company you are a customer of can still send advertising until you object to that company directly. '
