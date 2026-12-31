@@ -944,6 +944,17 @@
         }
       ]
     },
+    "more-art-gallery-france-s-lection-reader-s-digest": {
+      "name": "Art Gallery France (Sélection Reader's Digest)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.selectionclic.com/donnees-personnelles/"
+        }
+      ]
+    },
     "more-assertiva-tecnologia-da-informacao-ltda": {
       "name": "Assertiva Tecnologia da Informacao Ltda",
       "sources": [
@@ -1657,6 +1668,17 @@
             "GB"
           ],
           "url": "https://getyaoffers.co.uk/privacy-policy.html"
+        }
+      ]
+    },
+    "more-damart": {
+      "name": "Damart",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.damart.fr/donnees-personnelles-et-cookies"
         }
       ]
     },
@@ -2455,6 +2477,17 @@
         }
       ]
     },
+    "more-fl-editions-france-loisirs": {
+      "name": "FL EDITIONS (France Loisirs)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.franceloisirs.com/content/6-vie-privee"
+        }
+      ]
+    },
     "more-floridaparcels-com": {
       "name": "FloridaParcels.com",
       "sources": [
@@ -2852,6 +2885,17 @@
         }
       ]
     },
+    "more-klarsen": {
+      "name": "Klarsen",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.klarsen.com/legal/politique-confidentialite.pdf"
+        }
+      ]
+    },
     "more-kompass-international-sasu": {
       "name": "Kompass International SASU",
       "sources": [
@@ -3112,6 +3156,17 @@
         }
       ]
     },
+    "more-leon-fargues-jours-heureux-nicole-bernard-au-village": {
+      "name": "LEON FARGUES (Jours Heureux, Nicole Bernard, Au Village)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.leonfargues.fr/content/18-charte-de-protection-des-donnees"
+        }
+      ]
+    },
     "more-licensedata": {
       "name": "LicenseData",
       "sources": [
@@ -3175,6 +3230,17 @@
             "US-CA"
           ],
           "url": "https://www.localcrimenews.com/welcome/city/"
+        }
+      ]
+    },
+    "more-malesherbes-publications-la-vie": {
+      "name": "Malesherbes Publications (La Vie)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.lavie.fr/pages/confidentialite"
         }
       ]
     },
@@ -3612,6 +3678,17 @@
         }
       ]
     },
+    "more-mylist": {
+      "name": "myLIST",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.mylist.fr/rgpd/"
+        }
+      ]
+    },
     "more-myoffers-2019": {
       "name": "MyOffers 2019 Limited",
       "sources": [
@@ -3993,6 +4070,17 @@
             "SG"
           ],
           "url": "https://recordowl.com/privacy"
+        }
+      ]
+    },
+    "more-reder-l-homme-moderne-la-femme-moderne-sedao": {
+      "name": "REDER (L'Homme Moderne, La Femme Moderne, Sedao)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.lhommemoderne.fr/content/109-reglement-general-sur-la-protection-des-donnees"
         }
       ]
     },
@@ -4383,6 +4471,17 @@
         }
       ]
     },
+    "more-traditions-du-perigord": {
+      "name": "TRADITIONS DU PERIGORD",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.traditions-perigord.com/content/18-reglement-general-sur-la-protection-des-donnees"
+        }
+      ]
+    },
     "more-truecaller-india": {
       "name": "Truecaller India",
       "sources": [
@@ -4478,6 +4577,17 @@
             "GB"
           ],
           "url": "https://veriform.co.uk/privacy-policy.php"
+        }
+      ]
+    },
+    "more-viniphile-les-vignobles-lalande-moreau": {
+      "name": "Viniphile (Les Vignobles Lalande Moreau)",
+      "sources": [
+        {
+          "markets": [
+            "FR"
+          ],
+          "url": "https://www.viniphile.fr/content/32-politique-de-confidentialite"
         }
       ]
     },
