@@ -121,46 +121,85 @@ class InboxTests(FdbCase):
                                           request['ref'], 'domain', raw)
             self.assertEqual((result['kind'], request['state']), (outcome, outcome))
 
-    def test_a_reply_back_through_a_simplelogin_reverse_alias_is_theirs(self):
-        request = self.sent_request()
-        ref = request['ref']
-        self.state['simplelogin'] = {'mode': 'auto'}
-        self.state['simplelogin_aliases'] = {request['broker']: {'id': 1, 'email': 'broker-one-abc@simplelogin.com'}}
-        raw = self.raw_mail('someone@simplelogin.co', 'Re: ' + request['subject'], 'Your information has been deleted.', ident='<alias-reply@example.com>')
-        # SimpleLogin rewrites the From to its own reverse-alias domain, but the reference is in the subject.
-        result = inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), ref, 'subject', raw)
-        self.assertEqual((result['kind'], request['state']), ('done', 'done'))
+    def passed_on(self, request, body, writer='', subject='', sender='', headers=None, act=True):
+        """A mail the way SimpleLogin passes it on: from its own address, with the writer's in a header."""
+        named = {'X-SimpleLogin-Type': 'Forward', 'X-SimpleLogin-Original-From': writer} if writer else {'X-SimpleLogin-Type': 'Forward'}
+        raw = self.raw_mail(sender or 'ab12cd34@' + inbound.SIMPLELOGIN, subject or 'Re: ' + request['subject'], body, headers=dict(named, **(headers or {})))
+        return inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), request['ref'], 'subject', raw, act=act)
 
-    def test_a_reply_from_simplelogin_is_a_stranger_without_a_saved_alias(self):
+    def test_a_reply_through_simplelogin_is_judged_by_who_wrote_it(self):
+        """Issue 357: a broker's answer to an alias comes from an address of SimpleLogin's own, so it was listed as a stranger's."""
+        deleted = 'Your information has been deleted.'
         request = self.sent_request()
-        ref = request['ref']
-        self.state['simplelogin'] = {'mode': 'auto'}
-        raw = self.raw_mail('someone@simplelogin.co', 'Re: ' + request['subject'], 'Your information has been deleted.')
-        result = inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), ref, 'subject', raw)
-        self.assertEqual((result['kind'], request['state']), ('stranger', 'sent'))
+        theirs = self.state['brokers'][request['broker']]['email']
+        fresh = dict(request, log=list(request['log']))
+        for writer in (theirs, 'Privacy Team <' + theirs + '>', 'Privacy, Team <' + theirs.upper() + '>', '"J\u00f6rg (Privacy)" <' + theirs + '>', '<other@example.org> via desk <' + theirs + '>'):
+            request.clear()
+            request.update(fresh, log=list(fresh['log']))
+            self.assertEqual(self.passed_on(request, deleted, writer, act=False)['kind'], 'done', writer)
+            self.assertEqual((self.passed_on(request, deleted, writer)['kind'], request['state']), ('done', 'done'), writer)
+        request.clear()
+        request.update(fresh, log=list(fresh['log']))
+        # Everyone who was given the alias can write to it, and quote the reference of a letter that was passed on to them.
+        for writer in ('someone@example.org', theirs + ' <someone@example.org>', '"Team <' + theirs + '>" <someone@example.org>', 'x@' + theirs.partition('@')[2] + '.example.org', '', 'nobody'):
+            found = self.passed_on(request, deleted, writer)
+            self.assertEqual((found['kind'], request['state']), ('stranger', 'sent'), writer)
+            if '@' in writer:
+                self.assertNotIn(inbound.SIMPLELOGIN, found['meaning'])
+        # The header is SimpleLogin's word only in mail SimpleLogin passed on, where it stands once.
+        for changed in ({'sender': 'someone@example.org'}, {'headers': {'X-SimpleLogin-Type': 'Reply'}}, {'sender': 'x@' + inbound.SIMPLELOGIN + '.example.org'}):
+            self.assertEqual(self.passed_on(request, deleted, theirs, **changed)['kind'], 'stranger', changed)
+        twice = self.raw_mail('ab12cd34@' + inbound.SIMPLELOGIN, 'Re: ' + request['subject'], deleted, headers={'X-SimpleLogin-Type': 'Forward', 'X-SimpleLogin-Original-From': 'someone@example.org'})
+        twice = b'X-SimpleLogin-Original-From: ' + theirs.encode() + b'\n' + twice
+        self.assertEqual(inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), request['ref'], 'subject', twice)['kind'], 'stranger')
+        # Mail that failed SimpleLogin's own sender check, or your provider's check of SimpleLogin, proves nothing.
+        found = self.passed_on(request, deleted, theirs, subject='[Possible phishing attempt] Re: ' + request['subject'])
+        self.assertEqual((found['kind'], request['state']), ('unconfirmed', 'sent'))
+        self.assertIn("SimpleLogin's checks", found['meaning'])
+        found = self.passed_on(request, deleted, theirs, headers={'Authentication-Results': 'mx.example.com; dkim=none; spf=fail smtp.mailfrom=example.org; dmarc=fail header.from=' + inbound.SIMPLELOGIN})
+        self.assertEqual((found['kind'], request['state']), ('unconfirmed', 'sent'))
+        self.assertIn("your mail provider's checks", found['meaning'])
 
-    def test_a_simplelogin_refusal_marks_the_request_bounced(self):
+    def test_the_address_simplelogin_made_for_a_broker_is_known_again(self):
+        """Without SimpleLogin's header, which can be switched off, and at any of its domains."""
         request = self.sent_request()
-        ref = request['ref']
-        broker = self.state['brokers'][request['broker']]
-        self.state['simplelogin_aliases'] = {request['broker']: {'id': 1, 'email': 'broker-one-abc@simplelogin.com'}}
-        subject = 'Email cannot be sent to ' + broker['email'] + ' from your alias broker-one-abc@simplelogin.com'
-        self.assertEqual(inbound.simplelogin_refusal(self.state, self.state['requests'], 'noreply@simplelogin.io', subject), ref)
-        raw = self.raw_mail('noreply@simplelogin.io', subject, 'This might mean ' + broker['email'] + ' is not a valid address.')
-        result = inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), ref, 'simplelogin_refused', raw)
-        self.assertEqual((result['kind'], request['state'], request.get('bounced_to')), ('bounced', 'form', broker['email']))
-        self.assertEqual(request['via'], 'form')  # the broker has a form to fall back on
+        theirs = self.state['brokers'][request['broker']]['email']
+        request['relay'] = {'alias': 'alias@example.net', 'reverse': 'ab12cd34@example.net', 'to': theirs}
+        self.assertEqual(self.passed_on(request, 'Your information has been deleted.', sender='ef56@example.net')['kind'], 'stranger')
+        self.assertEqual(self.passed_on(request, 'Your information has been deleted.', theirs, sender='ef56@example.net', act=False)['kind'], 'done')
+        self.assertEqual(self.passed_on(request, 'We received your request.', sender='ab12cd34@example.net', subject='[Possible phishing attempt] Re: ' + request['subject'])['kind'], 'unconfirmed')
+        self.passed_on(request, 'Your information has been deleted.', sender='ab12cd34@example.net')
+        self.assertEqual(request['state'], 'done')
 
-    def test_a_simplelogin_refusal_naming_another_alias_changes_nothing(self):
+    def test_a_letter_simplelogin_could_not_deliver_has_bounced(self):
         request = self.sent_request()
-        ref = request['ref']
-        broker = self.state['brokers'][request['broker']]
-        self.state['simplelogin_aliases'] = {request['broker']: {'id': 1, 'email': 'broker-one-abc@simplelogin.com'}}
-        subject = 'Email cannot be sent to ' + broker['email'] + ' from your alias somebody-else@simplelogin.com'
-        self.assertEqual(inbound.simplelogin_refusal(self.state, self.state['requests'], 'noreply@simplelogin.io', subject), '')
-        raw = self.raw_mail('noreply@simplelogin.io', subject, 'This might mean ' + broker['email'] + ' is not a valid address.')
-        result = inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), ref, 'simplelogin_refused', raw)
-        self.assertEqual((result['kind'], request['state']), ('stranger', 'sent'))
+        ref, broker = request['ref'], self.state['brokers'][request['broker']]
+        self.state['simplelogin_aliases'] = {request['broker']: {'id': 1, 'email': 'alias@example.net'}}
+        notice, body = 'noreply@simplelogin.io', 'Email cannot be sent to {0} from your alias {1}\n\nThis might mean {0}\n- is not a valid address, or\n- doesn\'t exist, or\n- its mail server refuses your email.\n'
+        subject = 'Email cannot be sent to {} from your alias {}'
+        named = lambda to, alias, sender=notice: inbound.simplelogin_refusal(self.state, self.state['requests'], sender, subject.format(to, alias))
+        self.assertEqual(named(broker['email'], 'alias@example.net'), ref)
+        for other in ((broker['email'], 'other@example.net'), ('old@example.org', 'alias@example.net'), (broker['email'], 'alias@example.net', 'noreply@example.org')):
+            self.assertEqual(named(*other), '', other)
+            if len(other) == 2:  # it reaches the reader only when something else in it names the request
+                raw = self.raw_mail(notice, subject.format(*other), body.format(*other))
+                inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), ref, 'bounce', raw)
+                self.assertEqual(request['state'], 'sent', other)
+        records.queue(self.state, self.state['profile'], broker, ref, 'reminder', 'Reminder', 'Please answer.')
+        raw = self.raw_mail(notice, subject.format(broker['email'], 'alias@example.net'), body.format(broker['email'], 'alias@example.net'))
+        forged = b'Authentication-Results: mx.example.com; spf=fail smtp.mailfrom=example.org; dmarc=fail header.from=simplelogin.io\n' + raw
+        self.assertEqual(inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), ref, 'bounce', forged)['kind'], 'unconfirmed')
+        self.assertEqual((request['state'], len(self.state['mail'])), ('sent', 1))
+        result = inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), ref, 'bounce', raw)
+        self.assertEqual((result['kind'], request['state'], request['via'], request['bounced_to'], self.state['mail']), ('bounced', 'form', 'form', broker['email'], []))
+        # A fixed alias is known from the letter itself. One address asked twice names neither request.
+        request.update(state='sent', relay={'alias': 'fixed@example.net', 'reverse': 'ab12cd34@example.net', 'to': broker['email']})
+        self.state['simplelogin_aliases'] = {}
+        self.assertEqual(named(broker['email'].upper(), 'fixed@example.net'), ref)
+        self.state['requests']['req-00000000'] = dict(request, ref='req-00000000')
+        self.assertEqual(named(broker['email'], 'fixed@example.net'), '')
+        request['state'] = 'done'
+        self.assertEqual(named(broker['email'], 'fixed@example.net'), 'req-00000000')
 
     def test_identity_form_needs_a_matching_sender_and_request(self):
         request = self.sent_request()
