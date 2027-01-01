@@ -160,6 +160,33 @@ class InboxTests(FdbCase):
         self.assertEqual((found['kind'], request['state']), ('unconfirmed', 'sent'))
         self.assertIn("your mail provider's checks", found['meaning'])
 
+    def test_doubts_about_who_wrote_to_an_alias_are_kept(self):
+        """Found by trying to break the rule above."""
+        request = self.sent_request()
+        theirs, deleted = self.state['brokers'][request['broker']]['email'], 'Your information has been deleted.'
+        home = theirs.partition('@')[2]
+        # A mailbox can have a fixed subject for all mail: SimpleLogin's warning is then in the text only.
+        warning = 'This email failed anti-phishing checks when it was received by SimpleLogin, be careful with its content.\n\n'
+        self.assertEqual(self.passed_on(request, warning + deleted, theirs, subject='New mail for your alias')['kind'], 'unconfirmed')
+        # SimpleLogin leaves in the lines a mail came with, below the one your provider writes about SimpleLogin.
+        def checked(*lines, act=True):
+            raw = self.raw_mail('ab12cd34@' + inbound.SIMPLELOGIN, 'Re: ' + request['subject'], deleted, headers={'X-SimpleLogin-Type': 'Forward', 'X-SimpleLogin-Original-From': theirs})
+            raw = b''.join(b'Authentication-Results: ' + line.encode() + b'\n' for line in lines) + raw
+            return inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), request['ref'], 'subject', raw, act=act)['kind']
+        mine = 'mx.example.com; dkim=pass header.d=simplelogin.co; spf=pass smtp.mailfrom=sl.1@' + inbound.SIMPLELOGIN + '; dmarc=pass header.from=simplelogin.co'
+        several = ('dmarc.example.com; dmarc=pass header.from=simplelogin.co', 'dkim.example.com; dkim=pass header.d=simplelogin.co', 'spf.example.com; spf=softfail smtp.mailfrom=sl.1@' + inbound.SIMPLELOGIN)
+        for bad in ('mx.simplelogin.co; dkim=pass header.d=example.org; spf=pass smtp.mailfrom=bounce@example.org', 'mx.simplelogin.co; spf=fail smtp.mailfrom=' + theirs, 'mx.simplelogin.co; dmarc=fail header.from=' + home):
+            self.assertEqual((checked(mine, bad), checked(*several, bad), request['state']), ('unconfirmed', 'unconfirmed', 'sent'), bad)
+        for good in ((mine,), several, (mine, 'mx.simplelogin.co; dkim=pass header.d=' + home), (mine, 'mx.simplelogin.co; dkim=pass header.d=example.org; dmarc=pass header.from=' + home),
+                     (mine, 'mx.simplelogin.co; dkim=none; spf=none'), (*several, 'mx.simplelogin.co; spf=pass smtp.mailfrom=bounce@mail.' + home)):
+            self.assertEqual(checked(*good, act=False), 'done', good)
+        # Their server's delivery report says the same through an alias as it does directly.
+        for body, kind in (('Your message to old.desk@example.org could not be delivered.', None), ('Delivery incomplete: ' + theirs + '. We are still trying.\n\nAction: delayed\n', 'delayed'),
+                           ('Delivery has failed: ' + theirs + ' user unknown.', 'bounced')):
+            for found in (self.passed_on(request, body, 'postmaster@' + home, subject='Undeliverable: ' + request['subject'], act=False),
+                          inbound.read_message(self.state, self.state['profile'], self.state['requests'], set(), set(), request['ref'], 'subject', self.raw_mail('postmaster@' + home, 'Undeliverable: ' + request['subject'], body), act=False)):
+                self.assertEqual(found and found['kind'], kind, body)
+
     def test_the_address_simplelogin_made_for_a_broker_is_known_again(self):
         """Without SimpleLogin's header, which can be switched off, and at any of its domains."""
         request = self.sent_request()

@@ -130,7 +130,8 @@ def platform(sender: str) -> bool:
 # drops the headers the mail came with and writes its own, so what these say is SimpleLogin's word and not the writer's.
 SIMPLELOGIN = 'simplelogin.co'
 SIMPLELOGIN_REFUSAL = re.compile(r'Email cannot be sent to (\S+) from your alias (\S+)', re.I)
-SIMPLELOGIN_WARNING = '[possible phishing attempt]'  # put before the subject of a mail that failed its sender checks
+# What it adds to a mail that failed its sender checks: before the subject, which a mailbox setting can replace, and in the text.
+SIMPLELOGIN_WARNINGS = ('[possible phishing attempt]', 'failed anti-phishing checks when it was received by simplelogin')
 
 
 def wrote(request: Request, message: Message, sender: str) -> str:
@@ -147,6 +148,20 @@ def wrote(request: Request, message: Message, sender: str) -> str:
         return sender
     # "Name <address>", or the address alone. The name is the writer's own and may hold a comma or another address.
     return str(names[0]).strip().lower().rpartition('<')[2].rstrip('>').strip()
+
+
+def relay_doubts(message: Message, sender: str, author: str, full: str) -> bool:
+    """Whether a mail SimpleLogin passed on seems not to come from its writer: SimpleLogin says so, or a line about the writer
+    does that it left in from before. The writer can add such a line too, so a good one proves nothing. Your provider's lines
+    name SimpleLogin only: some providers write several."""
+    if str(message['Subject'] or '').strip().lower().startswith(SIMPLELOGIN_WARNINGS[0]) or SIMPLELOGIN_WARNINGS[1] in ' '.join(full.split()):
+        return True
+    relay = {SIMPLELOGIN} | registry.domains({'email': sender})
+    for line in (message.get_all('Authentication-Results') or [])[1:]:
+        named = re.findall(r'\b(?:header\.(?:from|d|i)|smtp\.mailfrom)="?([^\s;"]+)', str(line).lower())
+        if {domain for value in named for domain in registry.domains({'email': 'x@' + value.rpartition('@')[2].strip('.<>')})} - relay and line_fails(line, author):
+            return True
+    return False
 
 
 def simplelogin_refusal(state: State, sent: dict[str, Request], sender: str, subject: object) -> str:
@@ -275,11 +290,16 @@ def fails_sender_checks(message: Message) -> bool:
     lines below it. A pass is for the domain it names: without a DMARC pass, one given only for other domains says
     nothing about the sender's. No such line, or one that names no domain, leaves the mail as it was read before."""
     lines = message.get_all('Authentication-Results') or []
-    top = ' '.join(str(lines[0]).lower().split()) if lines else ''
+    return bool(lines) and line_fails(lines[0], addresses.sender(message['From']))
+
+
+def line_fails(line: object, sender: str) -> bool:
+    """Whether one such line says that a mail does not come from this address."""
+    top = ' '.join(str(line).lower().split())
     if re.search(r'\bdmarc=fail\b', top) or re.search(r'\bspf=(?:fail|softfail)\b', top) and not re.search(r'\bdkim=pass\b', top):
         return True
     # Outlook writes bestguesspass for a domain that publishes no DMARC record but would have passed.
-    others, home = passed_for(top), registry.domains({'email': addresses.sender(message['From'])})
+    others, home = passed_for(top), registry.domains({'email': sender})
     return bool(others and home) and not re.search(r'\bdmarc=(?:bestguess)?pass\b', top) and not any(registry.domains({'email': 'x@' + domain}) & home for domain in others)
 
 
@@ -477,7 +497,8 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
         return None
     broker = state['brokers'][sent[ref]['broker']]
     refused = simplelogin_refusal(state, sent, sender, message['Subject']) == ref
-    bounce, author = bounce or refused, wrote(sent[ref], message, sender)
+    author = wrote(sent[ref], message, sender)
+    bounce = bounce or refused or author.split('@')[0] in DAEMONS
     # A bounce counts only if it names the address the letter goes to now, wherever it was found: a letter sent
     # again to a corrected address has not bounced. A server still trying ("Action: delayed") has not given up.
     if bounce and (broker.get('email') or '\0').lower() not in full:
@@ -486,11 +507,11 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
     actions = re.findall(r'^action:\s*([a-z]+)', full, re.M)
     if bounce and actions and 'failed' not in actions:
         return {'ref': ref, 'broker': broker['name'], 'kind': 'delayed', 'answer': None, 'meaning': 'Your mail server has not delivered the letter yet and is still trying. Nothing changed; if it gives up, that bounce will be read.'}
-    warned = author != sender and str(message['Subject'] or '').strip().lower().startswith(SIMPLELOGIN_WARNING)
-    forged = fails_sender_checks(message) or warned
-    if bounce and not (refused and not forged or believed_bounce(profile, sent[ref], broker, sender, full, forged)):
+    doubted = author != sender and relay_doubts(message, sender, author, full)
+    forged = fails_sender_checks(message) or doubted
+    if bounce and not (refused and not forged or believed_bounce(profile, sent[ref], broker, author, full, forged)):
         return {'ref': ref, 'broker': broker['name'], 'kind': 'unconfirmed', 'reads_as': replies.classify(text), 'subject': addresses.printable(message['Subject'])[:200], 'answer': None,
-                'meaning': 'This says your letter bounced, but it came from ' + (sender or 'an unknown address') + ', which is neither your own mail provider nor the broker, '
+                'meaning': 'This says your letter bounced, but it came from ' + (author or 'an unknown address') + ', which is neither your own mail provider nor the broker, '
                            'and it does not carry the ID your letter went out with. Anyone can put "mailer-daemon" in front of their own domain, so I changed nothing. '
                            'If your letter really did not arrive, paste this with "reply".'}
     # A mail names the request by its reference, or by answering the ID its letter went out with. That is read here, off
@@ -512,7 +533,7 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
                 'meaning': 'Mail came from ' + author + ', the broker\'s own domain, but it does not name your request, so I changed nothing: it could be about something else, such as an account you hold with them. Read it yourself; if it answers your request, paste it with "reply".'}
     if forged and not bounce:
         return {'ref': ref, 'broker': broker['name'], 'kind': 'unconfirmed', 'reads_as': replies.classify(text), 'subject': addresses.printable(message['Subject'])[:200], 'answer': None,
-                'meaning': 'Mail that says it is from ' + (author or 'an unknown address') + ' did not pass ' + ('SimpleLogin' if warned else 'your mail provider') + '\'s checks that it really comes from that domain, so I changed nothing. '
+                'meaning': 'Mail that says it is from ' + (author or 'an unknown address') + ' did not pass ' + ('SimpleLogin' if doubted else 'your mail provider') + '\'s checks that it really comes from that domain, so I changed nothing. '
                            'Read it yourself; if you are sure it is theirs, paste it with "reply".'}
     reads = replies.classify(text, state.get('learned', ())) if bounce else ''
     if bounce and reads != 'bounced':
