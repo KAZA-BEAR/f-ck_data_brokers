@@ -53,7 +53,7 @@ class SimpleLoginTests(FdbCase):
             tracker.chase(self.state)
             tracker.send_all(self.state, password='app-password-for-test')
             self.assertEqual([call.args[1] for call in api.call_args_list],
-                             ['/api/mailboxes', '/api/alias/random/new', '/api/aliases/13/contacts',
+                             ['/api/v2/mailboxes', '/api/alias/random/new', '/api/aliases/13/contacts',
                               '/api/aliases/13', '/api/aliases/13/contacts'])
             self.assertEqual(json.loads(api.call_args_list[2].args[3]), {'contact': self.broker['email']})
         self.assertEqual(len(seen['messages']), 2)
@@ -130,17 +130,19 @@ class SimpleLoginTests(FdbCase):
         # address here), so the sender needs a custom alias naming its own.
         mailboxes = {'mailboxes': [{'id': 1, 'email': 'other@example.com', 'default': True, 'verified': True},
                                   {'id': 42, 'email': 'avery@example.com', 'default': False, 'verified': True}]}
-        options = {'suffixes': [{'signed_suffix': '.signed@example.net', 'suffix': '.example.net'}]}
+        # The person's own domain comes first in SimpleLogin's list, and an alias there would show every broker whose it is.
+        options = {'suffixes': [{'signed_suffix': '@example.org.signed', 'suffix': '@example.org', 'is_custom': True},
+                                {'signed_suffix': '.signed@example.net', 'suffix': '.word@example.net', 'is_custom': False}]}
         seen, server, no_wait = self.mail_server()
         with server, no_wait, mock.patch.object(simplelogin, 'api',
                                                side_effect=[mailboxes, options, self.alias, self.contact]) as api:
             tracker.send_all(self.state, password='app-password-for-test')
         self.assertEqual([call.args[0] for call in api.call_args_list],
-                         ['mailboxes', 'v5/alias/options', 'v3/alias/custom/new', 'aliases/13/contacts'])
+                         ['v2/mailboxes', 'v5/alias/options', 'v3/alias/custom/new', 'aliases/13/contacts'])
         payload = api.call_args_list[2].args[1]
         self.assertEqual(payload['mailbox_ids'], [42])
         self.assertEqual(payload['signed_suffix'], '.signed@example.net')
-        self.assertRegex(payload['alias_prefix'], r'^[a-z0-9-]+-[0-9a-f]{6}$')
+        self.assertRegex(payload['alias_prefix'], r'^[0-9a-f]{12}$')
         self.assertEqual(len(seen['messages']), 1)
         self.assertEqual(storage.load()['simplelogin_aliases'][self.letter['broker']]['id'], 13)
 
@@ -151,5 +153,17 @@ class SimpleLoginTests(FdbCase):
             with self.subTest(mailboxes=mailboxes), mock.patch.object(simplelogin, 'api', return_value=mailboxes) as api, \
                     self.assertRaisesRegex(errors.Oops, pattern):
                 simplelogin.route(self.state, records.unsent(self.state)[0])
-            api.assert_called_once_with('mailboxes')
+            api.assert_called_once_with('v2/mailboxes')
             self.assertFalse(storage.load().get('simplelogin_aliases'))
+
+    def test_a_custom_alias_has_a_name_of_its_own_each_time(self):
+        # A name made from the broker would be the same for everybody, and taken on a second try after a lost answer.
+        own = {'signed_suffix': '@example.org.signed', 'suffix': '@example.org', 'is_custom': True}
+        with mock.patch.object(simplelogin, 'api', return_value={'suffixes': [own]}) as api:
+            simplelogin.custom_alias(42)
+            simplelogin.custom_alias(42)
+        made = [call.args[1] for call in api.call_args_list if call.args[0] == 'v3/alias/custom/new']
+        self.assertEqual(len({alias['alias_prefix'] for alias in made}), 2)
+        self.assertEqual({alias['signed_suffix'] for alias in made}, {'@example.org.signed'}, 'the only one offered is used')
+        with mock.patch.object(simplelogin, 'api', return_value={'suffixes': [{'suffix': '@example.org'}]}), self.assertRaisesRegex(errors.Oops, 'suffix'):
+            simplelogin.custom_alias(42)

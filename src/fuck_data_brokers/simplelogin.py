@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from hashlib import sha256
+import secrets
 from typing import Any
 
 from . import addresses, errors, mailapi, person, storage, templates
@@ -47,7 +47,7 @@ def mailbox_id(mailbox: str) -> tuple[int, bool]:
     A random alias is always assigned to the default mailbox, so a sender
     that is not the default needs a custom alias naming the mailbox instead.
     """
-    result = api('mailboxes')
+    result = api('v2/mailboxes')  # the first version leaves out the ones still to be verified
     entries = result.get('mailboxes') if isinstance(result, dict) else None
     matches = [entry for entry in entries or [] if isinstance(entry, dict)
                and str(entry.get('email', '')).lower() == mailbox.lower()]
@@ -60,21 +60,23 @@ def mailbox_id(mailbox: str) -> tuple[int, bool]:
     return matches[0]['id'], bool(matches[0].get('default'))
 
 
-def custom_alias(broker: str, number: int) -> dict[str, Any]:
+def custom_alias(number: int) -> dict[str, Any]:
     """A custom alias owned only by the given mailbox, instead of the default.
 
     The custom endpoint takes mailbox_ids; the random endpoint does not.
-    The prefix is derived from the broker so a retry after a failure
-    requests the same alias name.
+    The name is random here too: one made from the broker would be the same
+    for everybody who uses this tool, and at your own domain a second try
+    after a lost answer would find it taken. Your own domains are listed
+    first, and an alias there shows every broker whose it is, so one of
+    SimpleLogin's is used where it offers one.
     """
     options = api('v5/alias/options')
     suffixes = [suffix for suffix in (options.get('suffixes') or []) if isinstance(suffix, dict)
                 and isinstance(suffix.get('signed_suffix'), str) and suffix['signed_suffix']]
     if not suffixes:
         raise errors.Oops('SimpleLogin did not offer any alias suffix. Check the account can create aliases.')
-    slug = re.sub('[^a-z0-9]+', '-', broker.lower()).strip('-')[:20].strip('-') or 'alias'
-    return api('v3/alias/custom/new', {'alias_prefix': slug + '-' + sha256(broker.encode()).hexdigest()[:6],
-                                       'signed_suffix': suffixes[0]['signed_suffix'], 'mailbox_ids': [number]})
+    suffix = next((suffix for suffix in suffixes if not suffix.get('is_custom')), suffixes[0])
+    return api('v3/alias/custom/new', {'alias_prefix': secrets.token_hex(6), 'signed_suffix': suffix['signed_suffix'], 'mailbox_ids': [number]})
 
 
 def route(state: State, item: dict[str, Any]) -> dict[str, Any]:
@@ -98,7 +100,7 @@ def route(state: State, item: dict[str, Any]) -> dict[str, Any]:
         # is not the default, make a custom alias owned only by it instead.
         # Keep this separate from `number`, which tracks the alias ID.
         mailbox_number, is_default = mailbox_id(mailbox)
-        alias = api('alias/random/new', {}) if is_default else custom_alias(broker, mailbox_number)
+        alias = api('alias/random/new', {}) if is_default else custom_alias(mailbox_number)
     forward = alias.get('mailboxes') or [alias.get('mailbox')]
     source: Any = alias.get('email')
     if (not plain(source) or alias.get('enabled') is not True or type(alias.get('id')) is not int or alias['id'] <= 0
