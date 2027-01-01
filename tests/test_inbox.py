@@ -51,6 +51,13 @@ class InboxTests(FdbCase):
             self.assertEqual(words('<html><head>' + block + '</head><body>' + deleted + '</body></html>').split(), 'Your request Your personal data has been deleted.'.split(), block)
         long = '<style>' + '.pending{color:red}' * (replies.READ_LIMIT // 10) + '</style>'
         self.assertEqual(replies.classify(words(long + deleted)), 'done')
+        # What a mail program shows is read: words between two comments, after a tag that closes itself or a title that names one.
+        asks = '<p>Please reply with your date of birth.</p>'
+        for shown in ('<!--<script>-->' + asks + '<!--</script>-->', '<!-- <style> -->' + asks, '<svg><style/></svg>' + asks + '<style>.a{}</style>', '<p title="<style>">' + asks + '</p><style>.a{}</style>',
+                      '<style><!-- .a{} </style>' + asks + '<!-- x -->', '<!-->' + asks + '<!-- x -->', '<p>1 < 2 ' + asks + '<style>.a{}</style>'):
+            self.assertIn('Please reply with your date of birth.', words(shown + '<p>Your request has been completed.</p>'), shown)
+            self.assertEqual(replies.classify(words(shown + '<p>Your request has been completed.</p>')), 'wants_details', shown)
+        self.assertNotIn('deleted', words('<!-- <p>Your data has been deleted.</p> --><p>We received your request.</p>'))
         # A block nobody closed stays, and so does everything said after it.
         self.assertIn('has been deleted', words('<style>.a{}' + deleted))
         self.assertIn('we will style your answer', words('<p>we will style your answer &lt;style&gt;</p>'))

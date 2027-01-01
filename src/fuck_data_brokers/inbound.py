@@ -360,18 +360,23 @@ def yours(profile: Profile, mine: set[str], sender: str) -> bool:
 
 
 def without_styling(page: str) -> str:
-    """An HTML mail without its style sheets and scripts. They are no words of the broker's: one long style sheet filled
-    what is read of a reply before its first sentence, and a rule for a whole notice found code around it (issue 199).
-    A block that is never closed stays, so nothing said after it is lost."""
-    pieces, at = [], 0
-    for start in re.finditer(r'<(style|script)\b', page, re.I):
-        if start.start() < at:
-            continue  # inside the block before it
-        end = re.compile('</' + start[1] + r'\b[^<>]*>', re.I).search(page, start.end())
-        if not end:
-            break
-        pieces += [page[at:start.start()], ' ']
-        at = end.end()
+    """An HTML mail without its style sheets, scripts and comments. They are no words of the broker's: one long style sheet
+    filled what is read of a reply before its first sentence, and a rule for a whole notice found code around it (issue 199).
+    Read in one pass, as a mail program does, so a tag inside a comment opens nothing. A block that is never closed stays,
+    and nothing said after it is lost; where one is opened twice, only the part from the second is taken out."""
+    pieces, at, inside, start = [], 0, '', 0
+    for found in re.finditer(r'<!--(?:-?>)?|-->|<(/?)(style|script)\b[^<>]*>?', page, re.I):
+        kind, ends = (found[2] or '').lower(), bool(found[1])
+        if not inside:
+            if kind and not ends and not found[0].endswith('/>'):
+                inside, start = kind, found.start()
+            elif found[0] == '<!--':
+                inside, start = 'comment', found.start()
+        elif inside == kind and not ends:
+            start = found.start()
+        elif inside == kind or inside == 'comment' and found[0].endswith('-->'):
+            pieces += [page[at:start], '<br>']
+            at, inside = found.end(), ''
     return ''.join(pieces) + page[at:]
 
 
@@ -379,7 +384,7 @@ def message_text(message: EmailMessage) -> str:
     """A mail as the reply rules read it: its subject, then its words, decoded and without HTML tags."""
     part = message.get_body(('plain', 'html'))
     body = part.get_content() if part else ''
-    return str(message['Subject'] or '') + '\n' + (html.unescape(re.sub(r'<[^<>]+>', ' ', without_styling(body)).replace('<!--', ' ')) if part and part.get_content_subtype() == 'html' else body)[:replies.READ_LIMIT]
+    return str(message['Subject'] or '') + '\n' + (html.unescape(re.sub(r'<[^<>]+>', ' ', without_styling(body))) if part and part.get_content_subtype() == 'html' else body)[:replies.READ_LIMIT]
 
 
 def saved_sender(path: Path) -> str:

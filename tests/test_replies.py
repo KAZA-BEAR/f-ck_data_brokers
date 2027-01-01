@@ -2153,6 +2153,45 @@ class ReplyTests(FdbCase):
                                    ('', 'We could not confirm your identity. ', 'Example GmbH'), ('', '', 'Example GmbH Outcome denied'), ('', '', 'Example GmbH. Your request was rejected.')):
             self.assertEqual(replies.classify(notice.format(start, middle, end)), 'click_link', (start, middle, end))
 
+    def test_replies_close_to_the_ones_of_1_january_keep_their_reading(self):
+        """Found by trying to break the rules above: each of these closed a request, lost a demand or refused nothing."""
+        gone = 'Your data deletion is complete'
+        finished = 'Your privacy-related request (Request ID: ABCD1234EF) has been completed. To view your completed request in the privacy portal, click the following link. Open request This email was sent from Example'
+        no_more = 'There are no further actions we can take on our end.'
+        for text, kind in {
+            # Still to come, or only on a condition.
+            'We have received your request. It can take up to 45 days before your data deletion is complete.': 'received',
+            'We have received your request. An email will follow confirming that your data deletion is complete.': 'received',
+            'Thank you for your request. We are working to make sure your data deletion is complete.': 'received',
+            gone + ' once verified.': 'unclear', gone + ' after 30 days.': 'unclear', gone + ' when our suppliers confirm.': 'unclear',
+            gone + '. ' + 'Thank you for your patience with this. ' * 16 + 'Your request was denied.': 'refused',
+            'Your data deletion from public search results is complete.': 'unclear', 'Your data deletion from partner sites is complete.': 'unclear',
+            # A second sentence behind the sender's name.
+            finished + '. Some records retained.': 'click_link', finished + '. Identity unverified.': 'click_link', finished + ' Identity unverified': 'click_link',
+            finished + '. Action required.': 'click_link', finished + '.': 'done', finished + ' Data Services, Inc.': 'done',
+            # A review, and then the deletion.
+            'We have received your request. We have completed our review of your request, and your personal information has been deleted.': 'done',
+            'We have completed our review of your request, and your personal information has been deleted. Public records are exempt from deletion.': 'done',
+            'We have completed our review, and your data will be deleted within 30 days.': 'received',
+            # Nothing more to do, after it was done or passed on.
+            'Your data has been anonymized. ' + no_more: 'unclear', 'There is no further action we can take until you confirm your identity.': 'unclear',
+            'We passed your request to our data supplier, who will delete your data. ' + no_more: 'received',
+            'All available steps were provided. There are no further actions we can take until you confirm your identity.': 'unclear',
+            # The demand behind "we may ask".
+            'We have received your request. We may require additional information to verify your identity before processing your request: please provide your date of birth within 14 days.': 'wants_details',
+            'We have received your request. We may require additional information to verify your identity before processing your request, so please reply with your date of birth.': 'wants_details',
+            # A format, not a form, and some requests, not all.
+            'Please provide your date of birth in the form MM/DD/YYYY within 10 days or your request will be closed.': 'wants_details',
+            'Please provide your address in the form of a recent utility bill.': 'wants_details',
+            'Please reply with your full name, address and date of birth within 10 days. Unsigned requests received by email cannot be processed.': 'wants_details',
+            # A refusal stays one, with an appeal or a form beside it.
+            'Your request has been denied. Requests submitted by email will not be processed.': 'refused',
+            'Your request has been denied. To appeal this decision, we will need the following information to review it: your case number and your reasons.': 'refused',
+            'Your request has been denied. To file an appeal you must verify that you own the email address.': 'refused',
+            'We received your request. Next time, the quickest way to submit a deletion request is to visit our website.': 'received',
+        }.items():
+            self.assertEqual(replies.classify(text), kind, text)
+
     def test_a_refusal_nobody_wrote_after_your_answer_is_no_second_refusal(self):
         """Issue 199: a canned refusal came back within a minute of the answer to the first one, and set off the final notice."""
         refusal, passport = 'We cannot process your request.', 'Please send a copy of your passport.'
