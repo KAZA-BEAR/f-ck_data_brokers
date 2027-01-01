@@ -238,7 +238,7 @@ SIGNED_OFF = (r'(?: (?:(?:kind |best |warm )?regards|sincerely|thank you|thanks)
 # A name after "sent from": one word, or a few that end with what kind of company it is. Mail without tags puts the next line
 # right behind it, so "sent from Example Identity unverified" is no name.
 SENT_FROM = r'(?:[\w&\'’-]+(?:\.[a-z]{2,})?|(?:[\w&\'’-]+,? ){1,4}(?:gmbh|ltd|limited|llc|inc|corp|corporation|company|ag|bv|ab|sas|plc)[.]?)'
-VIEW_COMPLETED = (r'^ ?(?:(?:subject|re): [^.!?:]{1,120} )?(?:(?:\(request id: [\w-]{1,60}\) )?your privacy request has been completed[.]? ){0,2}(?:(?P<company>[\w&.,\'’ -]{1,60}?) (?=(?:dear|hi|hello)\b.* this e-?mail was sent from (?P=company)[.]? ?$))?(?:(?:dear|hi|hello) [^.!?:]{1,80}?[,!.]? )?(?:thank you for (?:contacting us|your (?:privacy )?request)[.!] )?'
+VIEW_COMPLETED = (r'^ ?(?:(?:subject|re): [^.!?:]{1,120} )?(?:(?:\(request id: [\w-]{1,60}\) )?your privacy request has been completed[.]? ){0,2}(?:(?P<company>[\w&.,\'’ -]{1,60}?) (?=(?:dear|hi|hello)\b.* this e-?mail was sent from (?P=company)[.]? ?$))?(?:(?:dear|hi|hello) [^.!?:,]{1,80}?[,!.]? )?(?:thank you for (?:contacting us|your (?:privacy )?request)[.!] )?'
                   r'your (?:privacy(?:-related)? |deletion |removal |erasure |data (?:deletion|privacy|erasure|removal) )?request (?:\((?:request )?id:? [\w-]{1,60}\) )?has been completed\. '
                   r'to (?:view|see|access) your completed (?:privacy )?request(?: (?:in|on|through|via) (?:the|our|your) (?:privacy )?portal)?,? '
                   r'(?:please )?(?:click|follow|open|use) (?:on )?(?:the|this) (?:following )?(?:link|button)(?: below)?[.:]?(?: <?https?://\S{1,500}>?)?(?: (?:view|open) (?:your |the )?request)?[.]?'
@@ -249,14 +249,14 @@ VIEW_COMPLETED = (r'^ ?(?:(?:subject|re): [^.!?:]{1,120} )?(?:(?:\(request id: [
 # goes nowhere, so it is no demand to answer.
 # Only said of requests as such: "unsigned requests received by email cannot be processed" is about some of them.
 NOT_BY_EMAIL = (r'(?:^|(?<=[.!?;:] ))(?:please note(?: that)?,? )?(?:(?:all|any|privacy|privacy rights|deletion|removal|consumer|data) ){0,3}requests? (?:submitted|sent|made|received) (?:by|via|through|over) e-?mail (?:will not|won[\'’]?t|cannot|can ?not|can[\'’]?t) be (?:processed|accepted|honou?red|reviewed|considered)(?= *(?:[.!;]|$))'
-                r'|\bonly accepts? (?:privacy |privacy rights |deletion |consumer )?requests? through the methods (?:listed|described|set out) in\b')
+                r'|\bonly accepts? (?:privacy |privacy rights |deletion |consumer )?requests? through the methods (?:listed|described|set out) in\b(?![^.!?;]{0,120}\b(?:e-?mail|mailbox|inbox|yours)\b)')
 # Issue 199: "please provide your current residential address through the applicable designated privacy request form below".
 DETAILS_BY_FORM = (r'\bplease (?:provide|submit|send|give|enter) your (?:(?!\b(?:and|or|by|to)\b)[^.!?;]){0,80}? (?:through|via|using|on) (?:the|our|this) (?:[\w-]+ ){0,5}?form\b')
 # Words that say it was taken off something, where a company's name would stand.
-NO_COMPANY = r'(?:lists?|newsletters?|marketing|mailing|e-?mails?|partial\w*|not|view|search|results?|sites?|websites?|pages?|backups?|partners?|profiles?|listings?)\b'
+NO_COMPANY = r'(?:lists?|newsletters?|marketing|mailing|e-?mails?|partial\w*|not|view|search|results?|sites?|websites?|pages?|backups?|partners?|profiles?|listings?|systems?|databases?)\b'
 # What takes back or limits a deletion said to be complete: something kept, refused or still to come after it. The sentence
 # ends right there. A condition taken out ("complete once verified") leaves a space before the full stop, and is not read.
-ALL_OF_IT = (r'(?=[.!]|$)(?!.{0,4000}?\b(?:remains?|retain\w*|kept|keep|stays?|still|denied|declined|rejected|refused|exempt\w*|except|however|unfortunately|form|(?:could|did|do|does|was|were|is|are) ?n[o\'’]t|unable|can(?:not|[\'’]t| not)(?! act on information we hold only)|closed|will|up to|online)\b)')
+ALL_OF_IT = (r'(?=[.!]|$)(?!.{0,4000}?\b(?:remains?|retain\w*|maintain\w*|held|continu\w*|backups?|kept|keep|stays?|still|denied|declined|rejected|refused|exempt\w*|except|however|unfortunately|form|(?:could|did|do|does|was|were|is|are) ?n[o\'’]t|unable|can(?:not|[\'’]t| not)(?! act on information we hold only)|closed|will|up to|online)\b)')
 REPLY_RULES = [
     ('bounced', r'\b(?:undeliverable|delivery (?:status notification|has failed|failed|incomplete)|could ?n[o\']t be delivered|undelivered mail returned|failed permanently|host or domain name not found|address (?:not found|couldn\'?t be found)|mailbox (?:unavailable|not found|is full)|user unknown|no such (?:user|recipient|address)|recipient address rejected|mailer-daemon)\b'),
     # A deletion they state. "Processed" and "completed" say less and are read further down, after the demands.
@@ -394,14 +394,16 @@ REPLY_RULES = [
              # Issue 199: "We completed your deletion request." Not what somebody says ("you state that we completed"), nor
              # what is still to come ("once we completed"), nor with something kept, refused or still to come after it.
              r'|' + NOT_AFTER + r'\bwe completed your (?:data |privacy )?(?:deletion|removal|erasure) request' + ALL_OF_IT +
-             # Issue 199: "We've successfully completed the process of erasing all data linked to your email address", and
-             # "Your data erasure from [company] is complete". All of your data, and not "from our mailing list".
+             # Issue 199: "We've successfully completed the process of erasing all data linked to your email address".
+             # All of your data, and not "from our mailing list".
              r'|' + NOT_AFTER + r'\bwe(?: have|[\'’]ve) (?:now |already |successfully ){0,2}(?:completed|finished) (?:the )?(?:process of )?(?:erasing|deleting|removing|(?:erasure|deletion|removal) of) (?:all )?(?:of )?'
              r'(?:your (?:personal )?(?:data|information)|(?:the )?(?:personal )?(?:data|information) (?:linked to|associated with|relating to|related to|about) (?:you|your (?:e-?mail address(?:es)?|name|account)))' + ALL_OF_IT +
-             # The second opens its sentence: "it can take 45 days before your data deletion is complete" has not happened.
-             r'|(?:^|(?<=[.!?] )|(?<=\bconfirmation: ))your (?:personal )?data (?:erasure|deletion)(?: from (?!(?:our|the|all|any|your|this|some|one|certain|public|partner)\b)'
-             r'(?:(?!' + NO_COMPANY + r')[\w&\'’-]+ ){0,3}?(?!' + NO_COMPANY + r')[\w&\'’-]+(?:\.[a-z]{2,})?)? (?:is|was|has been) (?:now )?completed?' + ALL_OF_IT +
              r'|\bsuccessfully processed\b|\brequest (?:is|has been) complete'),
+    # Issue 199: "Confirmation: Your data erasure from [company] is complete" was the whole mail, with the same words as its
+    # subject. Only the whole mail: in a longer one it may be a step still to come ("3. Your data deletion is complete") or
+    # have an exception behind it, and "from our mailing list" or "from most systems" is not all of it.
+    ('done', r'^(?:(?:confirmation: )?your (?:personal )?data (?:erasure|deletion) from (?!(?:our|the|all|any|your|this|some|one|most|certain|public|partner)\b)'
+             r'(?:(?!' + NO_COMPANY + r')[\w&\'’-]+ ){0,3}?(?!' + NO_COMPANY + r')[\w&\'’-]+(?:\.[a-z]{2,})? is (?:now )?complete[.!]? ?){1,2}$'),
     ('done', MARKED_COMPLETE),
     # Issue 173: "you have reached the incorrect email address ... removal requests should be directed to privacy.compliance@...".
     # Only requests "should be directed to" it: "questions should be directed to support@" closes many receipts and moves nothing.
@@ -441,7 +443,7 @@ REPLY_RULES = [
     ('use_form', r'\bplease click here\b[^!?]{0,400}?\bto (?:fill (?:out|in)|complete|submit) (?:a|the|our) (?:[\w-]+ ){0,3}?(?:request|privacy|deletion|removal|erasure|opt[- ]?out) form\b'
                  r'|\brequests? (?:cannot|can ?not|can[\'’]?t) be (?:made|submitted) (?:through|via|by|at) (?:e-?mail\b|this (?:e-?mail|address|mailbox|inbox)\b|[\w.+-]{1,64}@)'),
     # A refusal said outright beside it is still the answer.
-    ('use_form', r'^(?!.*\brequest (?:has been|is|was) (?:denied|declined|rejected|refused)\b).*?(?:' + NOT_BY_EMAIL + ')'), ('use_form', DETAILS_BY_FORM),
+    ('use_form', r'^(?!.*\b(?:denied|declined|rejected|refused|cannot be honou?red)\b).*?(?:' + NOT_BY_EMAIL + ')'), ('use_form', DETAILS_BY_FORM),
     ('refused', ONLY_A_PROVIDER),
     ('refused', r'\b(?:unable to (?:process|verify|honou?r|complete|fulfil)|cannot (?:process|verify|honou?r|complete|fulfil)|can\'?t (?:process|verify)|(?:is|has been|are) (?:denied|declined|rejected)|we (?:deny|decline)|we (?:reject|refuse) (?:your|the|this|that|such|any|all)(?: [\w\'-]+){0,3}? (?:requests?|submissions?|inquir(?:y|ies)|enquir(?:y|ies)|applications?|demands?)\b|we(?: are|[\'’]re) (?:denying|declining|rejecting|refusing)(?: (?:your|the|this|that|such|any|all))?(?: [\w\'-]+){0,3}? (?:requests?|submissions?|inquir(?:y|ies)|enquir(?:y|ies)|applications?|demands?)\b|not (?:subject to|covered by|applicable)|does not apply|exempt|(?:only|solely) (?:to|for) residents|will not be (?:taking action|acting) on|(?:have|has|had|was|were) (?:now )?(?:been )?(?:closed|cancell?ed)\b[^.!?;]{0,40}?\bwithout (?:taking|having taken) (?:any )?action)\b|\b(?:have|has) not (?:been )?(?:deleted|removed|erased|processed)\b|\bcannot be (?:deleted|removed|erased|processed|completed|honou?red)\b'
                 # A refusal said outright read as a receipt or as unclear: "your request has been refused", "we have declined
@@ -458,7 +460,7 @@ REPLY_RULES = [
     ('suppressed', SUPPRESSION),
     # Issue 199: "all available steps and guidance were provided based on the information at hand. At this time, there are no
     # additional actions we can take on our end." Both sentences: the second alone also ends replies that did what was asked.
-    ('refused', r'\ball available steps(?: and guidance)? (?:were|have been) (?:provided|taken)\b[^.!?;]{0,120}[.!] (?:at this time,? )?there are no (?:additional|further) (?:actions?|steps?) (?:that )?we can take(?: on our end)?(?=[.!]|$)'),
+    ('refused', r'\ball available steps(?: and guidance)? (?:were|have been) provided\b[^.!?;]{0,120}[.!] (?:at this time,? )?there are no (?:additional|further) (?:actions?|steps?) (?:that )?we can take(?: on our end)?(?=[.!]|$)'),
     # The person has a step left, unlike "we will verify your identity using the form you sent".
     ('use_form', r'\b(?:please|you (?:can|must|need to|have to)) (?:verify|confirm) your identity '
                  r'(?:by (?:filling (?:out|in)|completing|submitting)|at|through|via|using) (?:a |the |our |this )?(?:privacy |verification )?(?:form|portal)\b'),
@@ -687,7 +689,7 @@ IF_WE_NEED += (r'|\b(?:if|should) you (?:nevertheless |still |do )?(?:have (?:an
                r'(?:[\w-]+ ){0,2}?(?:may|might|could) (?:also )?(?:need|require|request|ask(?: you)? for)\b' + TO_THE_END
                # Issue 199: "please submit your request through our Privacy Portal ... we may request additional information to
                # verify your identity before processing your deletion request". It says what may follow and asks for nothing now.
-               + r'|\bwe (?:may|might) (?:also )?(?:need|require|request|ask(?: you)? for) ' + MORE + r' to (?:verify|confirm) your identity (?:before|prior to) (?:process|complet|fulfil|act)\w* (?:on )?(?:your|the|this) (?:[\w-]+ ){0,2}?request\b')
+               + r'|\bwe (?:may|might) (?:also )?(?:need|require|request|ask(?: you)? for) ' + MORE + r' to (?:verify|confirm) your identity (?:before|prior to) (?:process|complet|fulfil|act)\w* (?:on )?(?:your|the|this) (?:[\w-]+ ){0,2}?request\b(?! *[:,]| *[.] (?:please|kindly)\b)')
 # An optional marketing unsubscribe link is separate from the privacy request. Leave any actual confirmation intact.
 UNSUBSCRIBE_OPTION = (r'\bif you (?:only )?(?:wish|want) to unsubscribe from (?:our )?marketing e-?mails?,? '
                       r'you (?:may|can) (?:also )?use (?:this|the) (?:following )?link\b')
@@ -755,7 +757,7 @@ NOTHING_TO_DELETE = r'\bthere is no (?:personal )?(?:data|information) available
 # "completed" alone read each as done. "We have completed the review and deleted your data" says the deletion, and stays.
 ONLY_A_STEP = (r'\b(?:we have|we[\'’]ve) (?:now |since |already |successfully ){0,2}(?:completed|processed) (?:our|the|your|an?|this) (?:process of )?(?:[\w-]+ ){0,3}?'
                r'(?:review(?:ing)?|search(?:ing)?|verif(?:ying|ication)|investigat(?:ing|ion)|assess(?:ing|ment)|evaluat(?:ing|ion)|check(?:ing|s)?)\b'
-               r'(?= (?:of|for|on|into|all|your|the|and|process)\b| *(?:[.!?;,]|$))(?![^.!?;]{0,300}\b(?:and|then)\b[^.!?;]{0,100}?(?<!\bbe )\b(?:deleted|erased|removed|suppressed|opted[- ]out|(?:deletion|erasure|removal) of)\b)[^.!?;]*')
+               r'(?= (?:of|for|on|into|all|your|the|and|process)\b| *(?:[.!?;,]|$))(?![^.!?;]{0,300}\b(?:and|then)\b[^.!?;]{0,300}?(?<!\bbe )(?<!\bbeing )\b(?:deleted|erased|removed|suppressed|completed|processed|fulfilled|purged|opted[- ]out|(?:deletion|erasure|removal) of)\b)[^.!?;]*')
 SET_ASIDE = {'wants_id': AGENT_ONLY, 'done': NOT_SAID + '|' + NOT_YET + '|' + NOTHING_FOUND + '|' + PROMISED + '|' + ONLY_IF_HELD + '|' + WILL_TELL + '|' + CHECK_LATER + '|' + ONLY_A_STEP, 'wants_details': IF_WE_NEED + '|' + DETAILS_BY_FORM, 'refused': NOT_YET + '|' + STILL_OPEN,
              'no_record': NO_RECORD_OF_US, 'use_form': NEXT_TIME + '|' + POLICY_POINTER + '|' + QUESTION_POINTER + '|' + MORE_TO_READ + '|' + MORE_DETAILS_OPTION, 'click_link': UNSUBSCRIBE_OPTION + '|' + OTHER_EMAIL_OPTION + '|' + LINK_AFTER_FORM + '|' + VIEW_COMPLETED}
 SET_ASIDE['suppressed'] = SET_ASIDE['done'] + r'|\bwhether\b[^.!?;]*'

@@ -54,7 +54,7 @@ class InboxTests(FdbCase):
         # What a mail program shows is read: words between two comments, after a tag that closes itself or a title that names one.
         asks = '<p>Please reply with your date of birth.</p>'
         for shown in ('<!--<script>-->' + asks + '<!--</script>-->', '<!-- <style> -->' + asks, '<svg><style/></svg>' + asks + '<style>.a{}</style>', '<p title="<style>">' + asks + '</p><style>.a{}</style>',
-                      '<style><!-- .a{} </style>' + asks + '<!-- x -->', '<!-->' + asks + '<!-- x -->', '<p>1 < 2 ' + asks + '<style>.a{}</style>'):
+                      '<style><!-- .a{} </style>' + asks + '<!-- x -->', '<!-->' + asks + '<!-- x -->', '<!-- note --!>' + asks + '<!-- x -->', '<style-x>' + asks + '</style-x>', '<p>1 < 2 ' + asks + '<style>.a{}</style>'):
             self.assertIn('Please reply with your date of birth.', words(shown + '<p>Your request has been completed.</p>'), shown)
             self.assertEqual(replies.classify(words(shown + '<p>Your request has been completed.</p>')), 'wants_details', shown)
         self.assertNotIn('deleted', words('<!-- <p>Your data has been deleted.</p> --><p>We received your request.</p>'))

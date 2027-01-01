@@ -365,7 +365,7 @@ def without_styling(page: str) -> str:
     Read in one pass, as a mail program does, so a tag inside a comment opens nothing. A block that is never closed stays,
     and nothing said after it is lost; where one is opened twice, only the part from the second is taken out."""
     pieces, at, inside, start = [], 0, '', 0
-    for found in re.finditer(r'<!--(?:-?>)?|-->|<(/?)(style|script)\b[^<>]*>?', page, re.I):
+    for found in re.finditer(r'<!--(?:-?>)?|--!?>|<(/?)(style|script)(?![\w-])[^<>]*>?', page, re.I):
         kind, ends = (found[2] or '').lower(), bool(found[1])
         if not inside:
             if kind and not ends and not found[0].endswith('/>'):
@@ -374,7 +374,7 @@ def without_styling(page: str) -> str:
                 inside, start = 'comment', found.start()
         elif inside == kind and not ends:
             start = found.start()
-        elif inside == kind or inside == 'comment' and found[0].endswith('-->'):
+        elif inside == kind or inside == 'comment' and found[0].endswith(('-->', '--!>')):
             pieces += [page[at:start], '<br>']
             at, inside = found.end(), ''
     return ''.join(pieces) + page[at:]
