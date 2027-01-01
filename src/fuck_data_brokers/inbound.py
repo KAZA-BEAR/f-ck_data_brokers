@@ -359,11 +359,27 @@ def yours(profile: Profile, mine: set[str], sender: str) -> bool:
     return sender in mine or bool(profile.get('alias_domain')) and sender.endswith('@' + profile['alias_domain'])
 
 
+def without_styling(page: str) -> str:
+    """An HTML mail without its style sheets and scripts. They are no words of the broker's: one long style sheet filled
+    what is read of a reply before its first sentence, and a rule for a whole notice found code around it (issue 199).
+    A block that is never closed stays, so nothing said after it is lost."""
+    pieces, at = [], 0
+    for start in re.finditer(r'<(style|script)\b', page, re.I):
+        if start.start() < at:
+            continue  # inside the block before it
+        end = re.compile('</' + start[1] + r'\b[^<>]*>', re.I).search(page, start.end())
+        if not end:
+            break
+        pieces += [page[at:start.start()], ' ']
+        at = end.end()
+    return ''.join(pieces) + page[at:]
+
+
 def message_text(message: EmailMessage) -> str:
     """A mail as the reply rules read it: its subject, then its words, decoded and without HTML tags."""
     part = message.get_body(('plain', 'html'))
     body = part.get_content() if part else ''
-    return str(message['Subject'] or '') + '\n' + (html.unescape(re.sub(r'<[^<>]+>', ' ', body)) if part and part.get_content_subtype() == 'html' else body)[:replies.READ_LIMIT]
+    return str(message['Subject'] or '') + '\n' + (html.unescape(re.sub(r'<[^<>]+>', ' ', without_styling(body)).replace('<!--', ' ')) if part and part.get_content_subtype() == 'html' else body)[:replies.READ_LIMIT]
 
 
 def saved_sender(path: Path) -> str:

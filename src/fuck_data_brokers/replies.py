@@ -37,6 +37,11 @@ SUPPRESSION = (r'\b(?:your (?:personal )?(?:data|information|listing|record|prof
                # is about the company, and "if you have opted out" has not happened.
                r'|we (?:have )?(?:processed|completed|honou?red) your request to opt[- ]?out of (?:the )?(?:sale|sharing)\b'
                r"|(?<!\bif )(?<!\bonce )(?<!\bwhen )(?<!\bafter )(?<!\buntil )(?<!\bunless )(?<!\bthat )(?<!\bwhether )you(?: have|['’]ve) (?:now |successfully )?opted[- ]?out of (?:the )?(?:sale|sharing)\b"
+               # Issue 199: "We have located and removed any [company] listings that correspond to the information you provided" and
+               # "We've completed our suppression process". A listing is what they show, not what they hold, and the second one
+               # read as done: "completed" alone closed the request.
+               r"|we(?: have|['’]ve)? (?:now |already )?located and removed (?:any|all|the|your) (?:[\w.&-]+ ){0,3}?listings? (?:that|which) (?:correspond|match|relate)(?:s|es)? (?:to )?(?:you|your|the)\b"
+               r"|we(?: have|['’]ve) (?:now |already |successfully )?completed (?:our|the|your) suppression (?:process|request)(?= *(?:[.!;]|$))"
                r"|we(?: have|['’]ve)?,?(?: (?:however|also|now|already|since),?)? stopped (?:selling|sharing)(?: (?:or|and) (?:selling|sharing))? "
                r'(?:your (?:personal )?(?:information|data)|the personal (?:information|data) (?:in our records )?(?:that matches|matching|associated with|about) (?:you|your|this|the)))\b')
 
@@ -80,6 +85,8 @@ FORM_REDIRECT = (
     r'(?:(?:self[- ]service |privacy )?(?:portal|request form)|self[- ]service options? on (?:our|the) website)\b'
     r'|\b(?:fastest|quickest|easiest) way to have your (?:privacy )?request processed is (?:through|via) '
     r'(?:our|the) (?:self[- ]service |privacy )?portal\b'
+    # Issue 199: Spokeo's "the fastest and simplest way to make your request is to use our easy, self-service tool".
+    r'|\b(?:fastest|quickest|easiest|simplest)(?: and (?:fastest|quickest|easiest|simplest))? way to (?:make|submit|complete) (?:your|a|this) (?:[\w-]+ )?request is to (?:use|visit|complete) (?:our|the)\b'
     r'|(?:^|(?<=[.!?] ))to be removed from our commercial dataset,? please visit\b'
     r'|^(?:please )?visit our privacy choices portal[.!]?$'
 )
@@ -225,13 +232,25 @@ NOT_AFTER = ''.join(r'(?<!\b' + word + ' )' for word in ('that', 'said', 'told y
 SIGNED_OFF = (r'(?: (?:(?:kind |best |warm )?regards|sincerely|thank you|thanks)\b(?:(?!\?|https?://|\b(?:we|you|your|our|please|is|are|was|were|has|have|had|will|can|cannot|not|no|holds?|contains?|ps|p\.s)\b).){0,1000})? ?$')
 # Issue 199: "Your privacy-related request (Request ID: ...) has been completed. To view your completed request in the privacy
 # portal, click the following link." The link only opens a request that is finished. Only when that is the whole notice: a
-# greeting, these words, the link's address and one short sign-off. Whatever else such a notice says, before or after, may be
+# greeting, these words, the link's address and one short sign-off. OneTrust's page repeats it as a title with the company's name
+# under it, points to the privacy team for questions and ends with "This email was sent from [company]", the same name again. Whatever else such a notice says, before or after, may be
 # the real outcome ("status: denied", "we could not verify your identity", "then press Confirm"), and the link stays to be opened.
-VIEW_COMPLETED = (r'^ ?(?:(?:subject|re): [^.!?:]{1,120} )?(?:(?:dear|hi|hello) [^.!?:]{1,80}?[,!.]? )?(?:thank you for (?:contacting us|your (?:privacy )?request)[.!] )?'
+SENT_FROM = r'(?:(?!(?:outcome|status|result|resolution|decision|denied|rejected|refused|declined|failed|unable|partial\w*|no|not)\b)[\w&.,\'’-]+ ){0,4}?(?!(?:outcome|status|result|resolution|decision|denied|rejected|refused|declined|failed|unable|partial\w*|no|not)\b)[\w&.,\'’-]+'
+VIEW_COMPLETED = (r'^ ?(?:(?:subject|re): [^.!?:]{1,120} )?(?:(?:\(request id: [\w-]{1,60}\) )?your privacy request has been completed[.]? ){0,2}(?:(?P<company>' + SENT_FROM + r') (?=(?:dear|hi|hello)\b.* this e-?mail was sent from (?P=company)[.]? ?$))?(?:(?:dear|hi|hello) [^.!?:]{1,80}?[,!.]? )?(?:thank you for (?:contacting us|your (?:privacy )?request)[.!] )?'
                   r'your (?:privacy(?:-related)? |deletion |removal |erasure |data (?:deletion|privacy|erasure|removal) )?request (?:\((?:request )?id:? [\w-]{1,60}\) )?has been completed\. '
                   r'to (?:view|see|access) your completed (?:privacy )?request(?: (?:in|on|through|via) (?:the|our|your) (?:privacy )?portal)?,? '
                   r'(?:please )?(?:click|follow|open|use) (?:on )?(?:the|this) (?:following )?(?:link|button)(?: below)?[.:]?(?: <?https?://\S{1,500}>?)?(?: (?:view|open) (?:your |the )?request)?[.]?'
-                  r'(?: (?:(?:kind |best |warm )?regards|sincerely|thank you|thanks)(?:,? (?:(?:the|your|our) )?(?:[\w&-]+ ){0,4}(?:privacy|support|compliance|data protection)? ?(?:team|office|department))?[.!]?){0,2} ?$')
+                  r'(?: if you have (?:any )?(?:further |other )?questions,? please (?:contact|e-?mail) (?:a member of )?(?:the|our) (?:privacy|support|compliance) team[.!]?)?'
+                  r'(?: (?:(?:kind |best |warm )?regards|sincerely|thank you|thanks)(?:,? (?:(?:the|your|our) )?(?:[\w&-]+ ){0,4}(?:privacy|support|compliance|data protection)? ?(?:team|office|department))?[.!]?){0,2}'
+                  r'(?: this e-?mail was sent from ' + SENT_FROM + r'[.]?)? ?$')
+# Issue 199: "Requests submitted by email will not be processed." Whatever details the reply asks for, an answer by email
+# goes nowhere, so it is no demand to answer.
+NOT_BY_EMAIL = (r'\brequests? (?:submitted|sent|made|received) (?:by|via|through|over) e-?mail (?:will not|won[\'’]?t|cannot|can ?not|can[\'’]?t) be (?:processed|accepted|honou?red|reviewed|considered)(?= *(?:[.!;]|$))'
+                r'|\bonly accepts? (?:privacy |privacy rights |deletion |consumer )?requests? through the methods (?:listed|described|set out) in\b')
+# Issue 199: "please provide your current residential address through the applicable designated privacy request form below".
+DETAILS_BY_FORM = (r'\bplease (?:provide|submit|send|give|enter) your (?:(?!\b(?:and|or|by|to)\b)[^.!?;]){0,80}? (?:through|via|using|on|in) (?:the|our|this) (?:[\w-]+ ){0,5}?form\b')
+# What takes back or limits a deletion said to be complete: something kept, refused or still to come after it.
+ALL_OF_IT = (r'(?= *(?:[.!]|$))(?!.{0,600}?\b(?:remains?|retain\w*|kept|keep|stays?|still|denied|declined|rejected|refused|exempt\w*|except|however|unfortunately|form|(?:could|did|do|does|was|were|is|are) ?n[o\'’]t|unable|can(?:not|[\'’]t| not)(?! act on information we hold only)|closed|will|up to|online)\b)')
 REPLY_RULES = [
     ('bounced', r'\b(?:undeliverable|delivery (?:status notification|has failed|failed|incomplete)|could ?n[o\']t be delivered|undelivered mail returned|failed permanently|host or domain name not found|address (?:not found|couldn\'?t be found)|mailbox (?:unavailable|not found|is full)|user unknown|no such (?:user|recipient|address)|recipient address rejected|mailer-daemon)\b'),
     # A deletion they state. "Processed" and "completed" say less and are read further down, after the demands.
@@ -259,6 +278,10 @@ REPLY_RULES = [
                       # Issue 199: a listing's own address is the detail Whitepages asks for, and Vistar asks for a device ID.
                       r'|\bwe(?: will|[\'’]ll)? (?:need|require) (?:the|a|your) (?:link|url) (?:to|of|for) (?:your|the) (?:[\w-]+ ){0,2}?(?:profile|listing)\b'
                       r'|\bplease (?:reply|respond)(?: to this e-?mail)? with (?:the following\b[^.!?;]{0,80}?\b(?:profile |listing )(?:url|link)\b|your (?:mobile )?(?:device|advertising) (?:id|identifier)\b)'
+                      # Issue 199: "please reply with the complete U.S. mailing address you would like us to act on", and "we will need
+                      # the following information to ensure proper matching to our database".
+                      r'|\bplease (?:reply|respond)(?: to this e-?mail)? with (?:the|your) (?:(?:complete|full|current|exact|valid) ){0,2}(?:u\.?s\.? )?(?:mailing|postal|street|home|physical|residential) address(?:es)? (?:that )?you (?:would like|want|wish) us to\b'
+                      r'|(?:^|(?<=[.!?;] ))(?![^.!?;]{0,300}\b(?:form|portal|online|website|page)\b)[^.!?;]{0,250}?\bwe(?: will|[\'’]ll)? need the following (?:information|details) to\b'
                       # Issue 199: "please provide the information below that applies to your relationship with [company]".
                       r'|\bplease (?:provide|send|give)(?: us)? the (?:following (?:information|details)|(?:information|details) below)\b'
                       # Issue 199: Analyze Corporation asks for a name, street address and previous addresses by email.
@@ -275,6 +298,9 @@ REPLY_RULES = [
                       r'(?:recapito|indirizzo|e-?mail|numero di telefono|data di nascita|riferimento)\b[^.!?;]{0,200}\?'),
     # A deadline followed by the confirmation URL, even without the word "link" (#199, #251).
     # A URL elsewhere in the sentence may just point to a privacy policy.
+    # Issue 199: "we need you to confirm that you control the email address on the request before we act on it". It names a
+    # deadline and read as a receipt, so the deletion was lost.
+    ('click_link', r'\b(?:we need you to|you (?:must|need to|have to)) (?:confirm|verify) that you (?:control|own|have access to) (?:the|this|that|your) e-?mail (?:address|account)\b'),
     ('click_link', r'\bplease (?:confirm|verify)(?: your request)? within (?:the next )?\d{1,3} (?:minutes?|hours?|days?) *: *<?https?://'),
     # A scoped search or one still in progress cannot settle the whole request.
     ('no_record', r'\b(?:we )?do not hold (?:you|your personal data) on our database(?= *(?:[.!?;]|$))'
@@ -361,7 +387,13 @@ REPLY_RULES = [
              r'|\b(?:we have|we\'ve) (?:now |since |already )?(?:completed|processed)\b'
              # Issue 199: "We completed your deletion request." Not what somebody says ("you state that we completed"), nor
              # what is still to come ("once we completed"), nor with something kept, refused or still to come after it.
-             r'|' + NOT_AFTER + r'\bwe completed your (?:data |privacy )?(?:deletion|removal|erasure) request(?= *(?:[.!]|$))(?!.{0,600}?\b(?:remains?|retain\w*|kept|keep|stays?|still|denied|declined|rejected|refused|exempt\w*|except|however|unfortunately|form|(?:could|did|do|does|was|were|is|are) ?n[o\'’]t|unable|can(?:not|[\'’]t| not)(?! act on information we hold only)|closed|will|up to|online)\b)'
+             r'|' + NOT_AFTER + r'\bwe completed your (?:data |privacy )?(?:deletion|removal|erasure) request' + ALL_OF_IT +
+             # Issue 199: "We've successfully completed the process of erasing all data linked to your email address", and
+             # "Your data erasure from [company] is complete". All of your data, and not "from our mailing list".
+             r'|' + NOT_AFTER + r'\bwe(?: have|[\'’]ve) (?:now |already |successfully ){0,2}(?:completed|finished) (?:the )?(?:process of )?(?:erasing|deleting|removing|(?:erasure|deletion|removal) of) (?:all )?(?:of )?'
+             r'(?:your (?:personal )?(?:data|information)|(?:the )?(?:personal )?(?:data|information) (?:linked to|associated with|relating to|related to|about) (?:you|your (?:e-?mail address(?:es)?|name|account)))' + ALL_OF_IT +
+             r'|\byour (?:personal )?(?:data|information) (?:erasure|deletion|removal)(?: request)?(?: (?:from|at|with|by) (?!(?:our|the|all|any|your|this|some|one|certain)\b)(?:(?!(?:lists?|newsletters?|marketing|mailing|e-?mails?|partial\w*|not)\b)[\w&.\'’-]+ ){0,3}?(?!(?:lists?|newsletters?|marketing|mailing|e-?mails?)\b)[\w&\'’-]+)?'
+             r' (?:is|was|has been) (?:now )?completed?' + ALL_OF_IT +
              r'|\bsuccessfully processed\b|\brequest (?:is|has been) complete'),
     ('done', MARKED_COMPLETE),
     # Issue 173: "you have reached the incorrect email address ... removal requests should be directed to privacy.compliance@...".
@@ -401,6 +433,7 @@ REPLY_RULES = [
     # privacy@...". The link stands between the two halves, and its dots end no sentence.
     ('use_form', r'\bplease click here\b[^!?]{0,400}?\bto (?:fill (?:out|in)|complete|submit) (?:a|the|our) (?:[\w-]+ ){0,3}?(?:request|privacy|deletion|removal|erasure|opt[- ]?out) form\b'
                  r'|\brequests? (?:cannot|can ?not|can[\'’]?t) be (?:made|submitted) (?:through|via|by|at) (?:e-?mail\b|this (?:e-?mail|address|mailbox|inbox)\b|[\w.+-]{1,64}@)'),
+    ('use_form', NOT_BY_EMAIL), ('use_form', DETAILS_BY_FORM),
     ('refused', ONLY_A_PROVIDER),
     ('refused', r'\b(?:unable to (?:process|verify|honou?r|complete|fulfil)|cannot (?:process|verify|honou?r|complete|fulfil)|can\'?t (?:process|verify)|(?:is|has been|are) (?:denied|declined|rejected)|we (?:deny|decline)|we (?:reject|refuse) (?:your|the|this|that|such|any|all)(?: [\w\'-]+){0,3}? (?:requests?|submissions?|inquir(?:y|ies)|enquir(?:y|ies)|applications?|demands?)\b|we(?: are|[\'’]re) (?:denying|declining|rejecting|refusing)(?: (?:your|the|this|that|such|any|all))?(?: [\w\'-]+){0,3}? (?:requests?|submissions?|inquir(?:y|ies)|enquir(?:y|ies)|applications?|demands?)\b|not (?:subject to|covered by|applicable)|does not apply|exempt|(?:only|solely) (?:to|for) residents|will not be (?:taking action|acting) on|(?:have|has|had|was|were) (?:now )?(?:been )?(?:closed|cancell?ed)\b[^.!?;]{0,40}?\bwithout (?:taking|having taken) (?:any )?action)\b|\b(?:have|has) not (?:been )?(?:deleted|removed|erased|processed)\b|\bcannot be (?:deleted|removed|erased|processed|completed|honou?red)\b'
                 # A refusal said outright read as a receipt or as unclear: "your request has been refused", "we have declined
@@ -415,6 +448,11 @@ REPLY_RULES = [
                 r'|\bour (?:formal |final )?refusal\b(?! to (?:sell|share|rent|trade|disclose))'
                 r'|\brefusal of (?:your|the|this) (?:[\w-]+ ){0,2}?(?:requests?|submissions?|applications?)\b'),
     ('suppressed', SUPPRESSION),
+    # Issue 199: "all available steps and guidance were provided ... there are no additional actions we can take on our end".
+    # After the opt-outs, and only where nothing in the reply was done: "processed, so there is nothing further we can do"
+    # refuses nothing.
+    ('refused', r'^(?!.*\b(?:opted[- ]out|suppressed|deleted|removed|erased|completed?|processed|fulfilled|honou?red|actioned|resolved)\b).*?\bthere (?:are|is) no (?:additional|further|other|more) (?:actions?|steps?) (?:that )?we (?:can|could|are able to) take'
+                r'(?: (?:on|from|at) our (?:end|side|part))?(?= *(?:[.!;]|$))'),
     # The person has a step left, unlike "we will verify your identity using the form you sent".
     ('use_form', r'\b(?:please|you (?:can|must|need to|have to)) (?:verify|confirm) your identity '
                  r'(?:by (?:filling (?:out|in)|completing|submitting)|at|through|via|using) (?:a |the |our |this )?(?:privacy |verification )?(?:form|portal)\b'),
@@ -540,7 +578,7 @@ SALE_ONLY = r'\b(?:do[- ]not[- ](?:sell|share)|opt(?:ed)?[- ]?out of (?:the )?(?
 DELETION_WORDS = r'\b(?:delet|eras|remov)'
 # "You have been removed from our mailing list" stops their mail and says nothing of the data they hold and sell. "Removed
 # from our databases and mailing lists" and "from our mailing lists and all other systems" go past the list, and stay done.
-OFF_A_LIST = (r'\b(?:deleted|removed|erased)\b(?:(?!\b(?:from|deleted|removed|erased)\b)[^.!?;,]){0,80}? from '
+OFF_A_LIST = (r'\b(?:deleted|removed|erased|deleting|removing|erasing)\b(?:(?!\b(?:from|deleted|removed|erased)\b)[^.!?;,]){0,80}? from '
               r'(?:(?:our|the|its|their|this|that|any|all|of|company|internal|e-?mail|sms|text|phone|postal|direct|weekly|monthly) ){0,5}?'
               r'(?:(?:mail(?:ing)?|marketing|e-?mail|contact|distribution|subscri(?:ber|ption)|newsletter|call(?:ing)?|phone|sms|text)(?: e-?mail| mailing)? lists?'
               r'|newsletters?|marketing (?:e-?mails?|communications?|messages?|materials?|mailings?))\b'
@@ -640,7 +678,10 @@ IF_WE_NEED += (r'|\b(?:if|should) you (?:nevertheless |still |do )?(?:have (?:an
                + r'(?=' + TO_GIVE + r'(?:(?!' + NEW_CLAUSE + r')[^.!?;]){0,300}?\b(?:further|additional|more|other|detailed|supporting) (?:details|information|evidence)\b)' + TO_THE_END
                + r'|\bif you (?:have |had )?(?:made|submitted|sent|are making) (?:a |an )?requests? (?:to (?:disclose|know|access|receive|obtain)|for (?:access|disclosure|a copy))\b' + TO_THE_END
                + r'|\b(?:in (?:some|certain|rare|limited) (?:cases|circumstances|instances)|where (?:necessary|needed|appropriate|required)|if (?:necessary|needed)|when (?:necessary|needed)|occasionally|sometimes),? '
-               r'(?:[\w-]+ ){0,2}?(?:may|might|could) (?:also )?(?:need|require|request|ask(?: you)? for)\b' + TO_THE_END)
+               r'(?:[\w-]+ ){0,2}?(?:may|might|could) (?:also )?(?:need|require|request|ask(?: you)? for)\b' + TO_THE_END
+               # Issue 199: "please submit your request through our Privacy Portal ... we may request additional information to
+               # verify your identity before processing your deletion request". It says what may follow and asks for nothing now.
+               + r'|\bwe (?:may|might) (?:also )?(?:need|require|request|ask(?: you)? for) ' + MORE + r' to (?:verify|confirm) your identity (?:before|prior to) (?:we )?(?:process|complet|fulfil|act)\w*\b' + TO_THE_END)
 # An optional marketing unsubscribe link is separate from the privacy request. Leave any actual confirmation intact.
 UNSUBSCRIBE_OPTION = (r'\bif you (?:only )?(?:wish|want) to unsubscribe from (?:our )?marketing e-?mails?,? '
                       r'you (?:may|can) (?:also )?use (?:this|the) (?:following )?link\b')
@@ -693,6 +734,10 @@ QUESTION_POINTER = (
     r'(?:(?!\b(?:submit\w*|opt(?:ing)?[- ]?out|exercis\w*|requests?|requesting|delet\w*|eras\w*|remov\w*|choices|complet\w*|form\b|fill\b)\b)[^.!?;:]){0,120}?'
     r',? (?:please |kindly )?(?:visit|see|review|read|refer to|consult) (?:our|the) privacy (?:cent(?:er|re)|policy|notice|statement|choices|portal)\b'
     r'(?![^.!?;]{0,120}?\b(?:submit\w*|opt(?:ing)?[- ]?out|exercis\w*|requests?|requesting|delet\w*|eras\w*|remov\w*|choices|complet\w*|form\b|fill\b)\b)')
+# Issue 199: "We've completed our suppression process ... More information and self-help tools can be found on our Privacy
+# Center". It names a page to read. "More information about how to submit a request can be found ..." does not match.
+MORE_TO_READ = (r'\b(?:more|additional|further) information(?: and (?:[\w-]+ ){1,3}?)? ?(?:can be found|is available) (?:on|in|at) our privacy (?:cent(?:er|re)|policy|notice|page)\b'
+                r'(?![^.!?;]{0,120}?\b(?:submit\w*|opt(?:ing)?[- ]?out|exercis\w*|requests?|requesting|delet\w*|eras\w*|remov\w*|choices|complet\w*|form\b|fill\b)\b)')
 # Issue 199: EXL asks for a signed letter of authorization or a power of attorney only from someone who writes for another person.
 # "Whether you write for yourself or on behalf of someone else, send your passport" asks you too, and stays.
 FOR_ANOTHER = r'\b(?:on behalf of|for (?:someone|somebody|anyone) else|for another (?:person|individual)|(?:as )?an? authori[sz]ed agent)\b'
@@ -700,8 +745,13 @@ AGENT_ONLY = (r'\b(?:if|when|where) (?:you|the request|this request|a request|su
               + r'|\b(?:letter of authori[sz]ation|power of attorney)\b[^.!?;,]{0,80}?\b(?:if|when) (?:you|the request|this request|submitting|acting)\b(?![^.!?;]{0,300}\b(?:yourself|your own|or (?:as|on|for|an?)\b))[^.!?;]{0,80}?' + FOR_ANOTHER)
 # "There is no data available for deletion" beside "to ensure your data remains deleted" says nothing was there to delete.
 NOTHING_TO_DELETE = r'\bthere is no (?:personal )?(?:data|information) available (?:for deletion|to delete)\b'
-SET_ASIDE = {'wants_id': AGENT_ONLY, 'done': NOT_SAID + '|' + NOT_YET + '|' + NOTHING_FOUND + '|' + PROMISED + '|' + ONLY_IF_HELD + '|' + WILL_TELL + '|' + CHECK_LATER, 'wants_details': IF_WE_NEED, 'refused': NOT_YET + '|' + STILL_OPEN,
-             'no_record': NO_RECORD_OF_US, 'use_form': NEXT_TIME + '|' + POLICY_POINTER + '|' + QUESTION_POINTER + '|' + MORE_DETAILS_OPTION, 'click_link': UNSUBSCRIBE_OPTION + '|' + OTHER_EMAIL_OPTION + '|' + LINK_AFTER_FORM + '|' + VIEW_COMPLETED}
+# "We have completed our review of your deletion request" and "we've completed the verification" name a step on the way, and
+# "completed" alone read each as done. "We have completed the review and deleted your data" says the deletion, and stays.
+ONLY_A_STEP = (r'\b(?:we have|we[\'’]ve) (?:now |since |already |successfully ){0,2}(?:completed|processed) (?:our|the|your|an?|this) (?:process of )?(?:[\w-]+ ){0,3}?'
+               r'(?:review(?:ing)?|search(?:ing)?|verif(?:ying|ication)|investigat(?:ing|ion)|assess(?:ing|ment)|evaluat(?:ing|ion)|check(?:ing|s)?)\b'
+               r'(?= (?:of|for|on|into|all|your|the|and|process)\b| *(?:[.!?;,]|$))(?![^.!?;]{0,300}\b(?:and|then) (?:we )?(?:have )?(?:now )?(?:the |all )?(?:delet|eras|remov)\w*)[^.!?;]*')
+SET_ASIDE = {'wants_id': AGENT_ONLY, 'done': NOT_SAID + '|' + NOT_YET + '|' + NOTHING_FOUND + '|' + PROMISED + '|' + ONLY_IF_HELD + '|' + WILL_TELL + '|' + CHECK_LATER + '|' + ONLY_A_STEP, 'wants_details': IF_WE_NEED + '|' + DETAILS_BY_FORM, 'refused': NOT_YET + '|' + STILL_OPEN,
+             'no_record': NO_RECORD_OF_US, 'use_form': NEXT_TIME + '|' + POLICY_POINTER + '|' + QUESTION_POINTER + '|' + MORE_TO_READ + '|' + MORE_DETAILS_OPTION, 'click_link': UNSUBSCRIBE_OPTION + '|' + OTHER_EMAIL_OPTION + '|' + LINK_AFTER_FORM + '|' + VIEW_COMPLETED}
 SET_ASIDE['suppressed'] = SET_ASIDE['done'] + r'|\bwhether\b[^.!?;]*'
 # What rules a reading out wherever it is said in the reply. Both close a request, and a wrong close costs far more than a
 # reply left for you to read, so either one gives way to a denial or a hedge anywhere in it.
@@ -712,7 +762,7 @@ ONLY_RESIDENTS = r'\brequests?\b[^.!?;]{0,120}?\b(?:received |submitted |made )?
 # where the address goes, so the reply asks for the form and not for an answer with the address in it.
 FORM_ASKS = (r'(?:^|(?<=[.!?;:] ))please (?:complete|fill (?:in|out)|submit) (?:our|the) (?:[\w-]+ ){0,3}?(?:request|opt[- ]?out|deletion|removal) form '
              r'(?:using|via|through|at) (?:the|this) (?:following )?(?:link|page)(?: below)? and (?:provide|include|enter|give) your\b')
-NOT_IF = {'received': ONLY_RESIDENTS, 'wants_details': FORM_ASKS, 'done': DENIED + '|' + HEDGED + '|' + NOTHING_TO_DELETE + '|' + ONLY_A_PROVIDER, 'no_record': HEDGED + '|' + SEARCH_CONTINUES,
+NOT_IF = {'received': ONLY_RESIDENTS, 'wants_details': FORM_ASKS + '|' + NOT_BY_EMAIL, 'done': DENIED + '|' + HEDGED + '|' + NOTHING_TO_DELETE + '|' + ONLY_A_PROVIDER, 'no_record': HEDGED + '|' + SEARCH_CONTINUES,
           'suppressed': DENIED + '|' + HEDGED + r'|' + STILL_OPEN_WORDS
                         + r'|\b(?:unsuccessful|failed|not (?:yet )?(?:been )?(?:blocked|opted out|successful))\b'
                         + r'|' + SUPPRESSION + r'(?: of [^.!?;]{0,120}?)? *(?:\?|(?:only )?(?:if|once|when|after|unless)\b)'}
