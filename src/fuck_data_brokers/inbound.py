@@ -20,7 +20,7 @@ import urllib.parse
 from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
-from . import addresses, advocacy, clock, cloudmail, errors, formcheck, mailapi, mailsettings, mailsort, outbound, person, prompts, registry, replies
+from . import addresses, advocacy, clock, cloudmail, errors, formcheck, mailapi, mailsettings, mailsort, outbound, person, prompts, records, registry, replies, templates
 from .shapes import Broker, Profile, Request, State
 
 
@@ -124,6 +124,35 @@ def named_request(state: State, sent: dict[str, Request], text: str) -> str:
 
 def platform(sender: str) -> bool:
     return any(under(addresses.plain_domain(sender), base) for base in PLATFORMS)
+
+
+# SimpleLogin writes "Email cannot be sent to <address> from your alias <alias>" when its relay is refused. The alias
+# is one this tool saved for a broker, so the notice names the request without a reference in the subject.
+SIMPLELOGIN_REFUSAL = re.compile(r'^Email cannot be sent to (\S+) from your alias (\S+)\s*$', re.I)
+
+
+def simplelogin_refusal(state: State, sent: dict[str, Request], sender: str, subject: str) -> str:
+    """The open request a SimpleLogin refusal notice is about: the notice's alias must be one saved for a broker whose
+    address it names, and that broker must have exactly one open request."""
+    match = SIMPLELOGIN_REFUSAL.match(str(subject or ''))
+    if sender.strip().lower() != 'noreply@simplelogin.io' or not match:
+        return ''
+    recipient, alias = match.groups()
+    for key, saved in (state.get('simplelogin_aliases') or {}).items():
+        if str(saved.get('email', '')).lower() != alias.lower():
+            continue
+        broker = state['brokers'].get(key)
+        if not broker or (broker.get('email') or '').lower() != recipient.lower():
+            return ''
+        open_refs = [ref for ref, request in sent.items() if request['broker'] == key and request['state'] not in CLOSED]
+        return open_refs[0] if len(open_refs) == 1 else ''
+    return ''
+
+
+def via_simplelogin(state: State, request: Request, sender: str) -> bool:
+    """Whether a reply came back through a SimpleLogin reverse alias: a reply from simplelogin.co counts when this
+    broker was written to through a saved alias, so the sender is our own relay, not a stranger at a shared domain."""
+    return bool(state.get('simplelogin')) and addresses.plain_domain(sender) == 'simplelogin.co' and request['broker'] in (state.get('simplelogin_aliases') or {})
 
 
 # Replies it changed nothing for and that only the person can judge. A scheduled run may print to nobody, a run
@@ -489,7 +518,24 @@ def read_message(state: State, profile: Profile, sent: dict[str, Request], mine:
     # the company: a platform writes for many from one address.
     theirs = writes_for(broker, sender) or platform(sender) and (ref in full or threaded or by_number and named_request(
         state, {ref: sent[ref]}, str(message['From']) + '\n' + str(message['Subject']) + '\n' + body[:3000]) == ref)
-    if bounce or addresses.plain_domain(sender) and theirs:
+    if how == 'simplelogin_refused':
+        match = SIMPLELOGIN_REFUSAL.match(str(message['Subject'] or ''))
+        saved = (state.get('simplelogin_aliases') or {}).get(sent[ref]['broker']) or {}
+        if sender.strip().lower() == 'noreply@simplelogin.io' and match and match.group(1).lower() == (broker.get('email') or '').lower() and match.group(2).lower() == str(saved.get('email', '')).lower():
+            if not act:
+                return {'ref': ref, 'broker': broker['name'], 'kind': 'bounced', 'answer': None}
+            sent[ref]['bounced_to'] = broker.get('email')
+            records.log(sent[ref], 'Bounced: SimpleLogin could not deliver to ' + str(broker.get('email')) + '.')
+            if addresses.form_url(broker):
+                sent[ref].update(state='form', via='form', body=templates.form_text(profile, sent[ref]['law'], ref, sent[ref]['broker']))
+                records.clear_mail(state, lambda item: item['ref'] == ref, sent=False)
+                return {'ref': ref, 'broker': broker['name'], 'kind': 'bounced', 'answer': None,
+                        'meaning': 'SimpleLogin could not deliver the letter to ' + str(broker.get('email')) + ', so it is on your forms page now: run "forms".'}
+            sent[ref]['state'] = 'bounced'
+            records.clear_mail(state, lambda item: item['ref'] == ref, sent=False)
+            return {'ref': ref, 'broker': broker['name'], 'kind': 'bounced', 'answer': None,
+                    'meaning': 'SimpleLogin could not deliver the letter to ' + str(broker.get('email')) + '. That address is marked bounced; look on their own website for a privacy address or a form.'}
+    if bounce or addresses.plain_domain(sender) and (theirs or via_simplelogin(state, sent[ref], sender) and ref in full):
         if not act:
             kind = replies.reply_kind(state, ref, text, automatic=automatic)
             item = {'ref': ref, 'broker': broker['name'], 'kind': kind, 'answer': None}
@@ -842,6 +888,9 @@ def inbox(state: State, password: str | None = None, connect: Callable[..., imap
                 if note_text and report is not None:
                     report.setdefault('advocacy', []).append(note_text)
                 return None
+        refused = simplelogin_refusal(state, sent, sender, subject)
+        if refused:
+            return refused, 'simplelogin_refused', None
         ref = next((r for r in re.findall(r'req-[0-9a-f]{8}', str(subject).lower()) if r in sent), None)
         if ref:
             return ref, 'subject', None
