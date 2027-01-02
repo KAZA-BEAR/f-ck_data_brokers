@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import http.client
+import imaplib
 import json
 import os
 import re
@@ -600,6 +601,38 @@ def do_chase(state: State) -> None:
         print('\nSubmit the form reminders from your forms page, then run "sent" with their references:\n  ' + pages.write_forms_page(state))
     for item in out['complaints']:
         print('\n' + item['broker'] + ' ' + item['why'] + '.\nComplain to ' + item['regulator'] + '. ' + item['how'] + '\nInclude: ' + item['include'])
+
+
+def do_mailcheck(state: State) -> None:
+    """Authenticate without submitting messages, selecting folders or looking at drafts."""
+    profile = person.need_profile(state)
+    settings = mailsettings.load(profile)
+    if settings.get('transport') in cloudmail.PROVIDERS:
+        cloudmail.connect(settings, interactive=True)
+        print('Mailbox identity verified. Sending and reading permissions were not tested.')
+        return
+    if not outbound.smtp_host(profile):
+        raise errors.Oops('No sending server. Run "setup --mail smtp" first.')
+    outbound.check_sign_in(profile)
+    for protocol in ('SMTP', 'IMAP'):
+        options = mailsettings.endpoint(profile, protocol)
+        if not options['host']:
+            raise errors.Oops('No ' + protocol + ' server. Check your mail settings.')
+        print('Checking ' + protocol + ' sign-in...')
+        password = mail_password(profile, protocol)
+        if not password:
+            raise errors.Oops('Stopped. No password supplied.')
+        try:
+            if protocol == 'SMTP':
+                # SMTP authenticates before iterating. Never pass the real queue here.
+                outbound.smtp_send(profile, (), password=password)
+            else:
+                with inbound.reach(None, options['host'], options) as box:
+                    box.login(options['user'], mailsettings.sendable(password))
+        except (OSError, imaplib.IMAP4.error, smtplib.SMTPException, ValueError):
+            # Provider responses can contain account details.
+            raise errors.Oops(protocol + ' sign-in failed. Check the server, encryption and app password.') from None
+        print(protocol + ' sign-in succeeded.')
 
 
 def do_inbox(state: State) -> None:
