@@ -63,3 +63,9 @@ The tool will never send it. They sell personal data. They are not getting more 
 - [Laws and regulators by place](https://github.com/gary23w/f-ck_data_brokers#where-it-works)
 - [Policy](https://github.com/gary23w/f-ck_data_brokers/blob/main/policy.md)
 - [Agent Garrett](https://agent.garrettstimpson.ca/remove): the service that does all of it for you
+
+## Community
+
+- [Discord](https://agent.garrettstimpson.ca/discord): open to anyone who is interested
+- [MeshTor OS](https://github.com/gary23w/meshtor): the community's free and open source operating system. It starts from a USB drive, to browse, chat and host your own Internet over Tor
+- [Contributing](https://github.com/gary23w/f-ck_data_brokers#contributing)

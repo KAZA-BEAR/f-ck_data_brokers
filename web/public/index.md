@@ -278,3 +278,21 @@ This tool is free and always will be. It is also work: their excuses, their form
 - [Star the free tool on GitHub](https://github.com/gary23w/f-ck_data_brokers)
 
 By using the free tool you accept the [policy](https://github.com/gary23w/f-ck_data_brokers/blob/main/policy.md): you send the letters and you are responsible for them. The people who make this tool are not responsible for how anyone uses it.
+
+## Join the community
+
+### Our Discord
+
+If any of this interests you, come and join us. Ask a question, tell us how a broker answered you, or just say hi.
+
+### MeshTor OS
+
+[MeshTor OS](https://github.com/gary23w/meshtor) is our community operating system. Start it from a USB drive, then browse, chat and host your own Internet over Tor. It is free and open source, like this tool.
+
+### Want to help build them?
+
+Everyone is welcome to contribute, and it does not have to be code. Report a broker we missed, try MeshTor OS and tell us what broke, or open a pull request on either one.
+
+- [Join the Discord](https://agent.garrettstimpson.ca/discord)
+- [Get MeshTor OS](https://github.com/gary23w/meshtor)
+- [Contribute](https://github.com/gary23w/f-ck_data_brokers#contributing)
